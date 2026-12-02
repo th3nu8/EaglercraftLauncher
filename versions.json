@@ -3,6 +3,11 @@
   "syncServer": "https://infoforscholars.com",
   "games": [
     {
+      "id": "finalearth2",
+      "name": "Final earth",
+      "file": "finalearth2.html"
+    },
+    {
       "id": "eaglercraft",
       "name": "Eaglercraft",
       "developer": "lax1dude",
