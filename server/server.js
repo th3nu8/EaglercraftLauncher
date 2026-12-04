@@ -2145,6 +2145,7 @@ async function handle(req, res) {
     if (await serveAsset(req, res, decodeURIComponent(p.slice(8)))) return;
     return fail(res, 404, 'No such asset on this server.');
   }
+  if (/^\/panes(\/|$)/.test(p)) return servePanesStart(req, res, p);
   if (req.method === 'GET' || req.method === 'HEAD') {
     // Front page is Grant Canyon (public/grantcanyon/); the Mist bookmark page (public/index.html) lives at /getmist.
     if (p === '/' && await serveStatic(req, res, '/grantcanyon/index.html')) return;
@@ -3143,6 +3144,74 @@ const PATH_APPS = [
   a.portLinks = new RegExp('(?:(?:https?|wss?):)?//[A-Za-z0-9.-]+:(?:' + a.ports.join('|') + ')(?=[/"\'`?#\\s)]|$)', 'g');
   return a;
 });
+/* ---------------- Panes start page (/panes/) ----------------
+ * Where the bookmark goes when it can't load Panes on the page it was clicked on: either the site blocks
+ * outside downloads (its Content-Security-Policy) or the network blocks raw.githubusercontent.com.
+ * The page loads Panes from GitHub, or, if GitHub is blocked, through /panes/gh/ on this server
+ * (a read-only mirror of this repo only, pinned to one commit so files can't mix versions). */
+const PANES_REPO = process.env.PANES_REPO || 'th3nu8/EaglercraftLauncher';
+const PANES_BRANCH = process.env.PANES_BRANCH || 'main';
+let panesSha = { v: '', t: 0 };
+const PANES_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panes</title><link rel="icon" href="/favicon.ico"></head>
+<body id="el-blank" style="margin:0;height:100vh;display:grid;place-items:center;background:#1b1b1b;color:#cfcfcf;font:15px system-ui,-apple-system,sans-serif;text-align:center;padding:0 24px">
+<div id="m">Loading Panes…</div>
+<script>
+(function () {
+  function run(code) { var s = document.createElement('script'); s.textContent = code; document.body.appendChild(s); }
+  function fail(e) { document.getElementById('m').textContent = 'Panes couldn\u2019t load (' + e + '). Check your connection, then reload this page.'; }
+  function text(u) { return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 'HTTP ' + r.status; return r.text(); }); }
+  text('https://raw.githubusercontent.com/${PANES_REPO}/${PANES_BRANCH}/loader.js?' + Date.now()).then(run, function () {
+    // GitHub is blocked here: load everything through this server instead
+    text('/panes/gh/sha').catch(function () { return ''; }).then(function (sha) {
+      sha = String(sha).trim();
+      window.EAGLER_LAUNCHER_BASE = location.origin + '/panes/gh/' + (/^[0-9a-f]{40}$/.test(sha) ? sha : '${PANES_BRANCH}') + '/';
+      return text(window.EAGLER_LAUNCHER_BASE + 'loader.js').then(run);
+    }).catch(fail);
+  });
+})();
+</script></body></html>`;
+async function panesHead() {
+  if (Date.now() - panesSha.t < 90000 && panesSha.v) return panesSha.v;
+  try {
+    const r = await fetch('https://api.github.com/repos/' + PANES_REPO + '/commits/' + PANES_BRANCH,
+      { headers: { Accept: 'application/vnd.github.sha', 'User-Agent': 'panes-server' }, signal: AbortSignal.timeout(6000) });
+    const sha = r.ok ? (await r.text()).trim() : '';
+    if (/^[0-9a-f]{40}$/.test(sha)) panesSha = { v: sha, t: Date.now() };
+  } catch (e) {}
+  return panesSha.v;
+}
+async function servePanesStart(req, res, p) {
+  if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'Method not allowed.');
+  if (p === '/panes' || p === '/panes/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' });
+    return res.end(req.method === 'HEAD' ? undefined : PANES_PAGE);
+  }
+  const open = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'X-Content-Type-Options': 'nosniff' };
+  if (p === '/panes/gh/sha') {
+    const sha = await panesHead();
+    res.writeHead(sha ? 200 : 503, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, open));
+    return res.end(sha);
+  }
+  const m = /^\/panes\/gh\/([0-9a-f]{40}|[\w.-]+)\/(.+)$/.exec(p);
+  if (!m || (m[1] !== PANES_BRANCH && !/^[0-9a-f]{40}$/.test(m[1]))) return fail(res, 404, 'Not found.');
+  let rel; try { rel = decodeURIComponent(m[2]); } catch (e) { return fail(res, 400, 'Bad path.'); }
+  if (rel.split('/').some(x => !x || x === '.' || x === '..') || /[\\\0]/.test(rel)) return fail(res, 400, 'Bad path.');
+  let up;
+  try {
+    up = await fetch('https://raw.githubusercontent.com/' + PANES_REPO + '/' + m[1] + '/' + rel.split('/').map(encodeURIComponent).join('/'),
+      { headers: { 'User-Agent': 'panes-server' }, signal: AbortSignal.timeout(60000) });
+  } catch (e) { return fail(res, 502, 'Couldn’t reach GitHub.'); }
+  if (!up.ok) { try { up.body && up.body.cancel(); } catch (e) {} return fail(res, up.status === 404 ? 404 : 502, up.status === 404 ? 'Not found.' : 'GitHub error.'); }
+  const h = Object.assign({ 'Content-Type': up.headers.get('content-type') || 'application/octet-stream',
+    'Cache-Control': m[1] === PANES_BRANCH ? 'no-cache' : 'public, max-age=31536000, immutable' }, open);
+  // (no Content-Length: fetch() has already un-gzipped the body, so GitHub's length would be wrong)
+  res.writeHead(200, h);
+  if (req.method === 'HEAD' || !up.body) { try { up.body && up.body.cancel(); } catch (e) {} return res.end(); }
+  require('stream').Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+}
+
 /* ---------------- Imitator (the emulator app in the Panes Store) ----------------
  * /imitator/        the app (IMITATOR_DIR/app: library, BIOS files, player)
  * /imitator/data/   EmulatorJS and its cores (RetroArch in WebAssembly). Served from IMITATOR_DIR/node_modules when
@@ -3224,7 +3293,7 @@ async function serveImitator(req, res) {
   return fail(res, 404, 'Not found.');
 }
 
-const MIST_ONLY = /^\/(api|browse|assets|pt|getmist|getpanes|overboost|imitator)(\/|$|\?)/;      // never handed to a game
+const MIST_ONLY = /^\/(api|browse|assets|pt|getmist|getpanes|panes|overboost|imitator)(\/|$|\?)/;      // never handed to a game
 function pathAppFor(req) {
   const u = req.url || '';
   for (const a of PATH_APPS) {
