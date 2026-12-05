@@ -2344,7 +2344,7 @@ async function handle(req, res) {
     if (await serveAsset(req, res, decodeURIComponent(p.slice(8)))) return;
     return fail(res, 404, 'No such asset on this server.');
   }
-  if (/^\/panesrepo(\/|$)/.test(p)) return servePanesRepo(req, res, p);
+  if (/^\/panesrepo(\/|$)/.test(p)) return servePanesRepo(req, res, p, url);
   if (p === '/panes' || p === '/panes/') return servePanesStart(req, res);
   if ((p === '/email/verify' || p === '/email/stop') && (req.method === 'GET' || req.method === 'POST')) return serveEmailLink(req, res, p, url);
   if (req.method === 'GET' || req.method === 'HEAD') {
@@ -3435,10 +3435,41 @@ async function githubHead() {   // only used when there is no local copy
   return repo.apiSha;
 }
 const PR_OPEN = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'X-Content-Type-Options': 'nosniff' };
-async function servePanesRepo(req, res, p) {
+// /panesrepo/mirror?u=<url>: games whose file lives on another site (their "mirror" in versions.json) are fetched
+// by this server, so they download on networks that block raw.githubusercontent.com. Only URLs listed in
+// versions.json are allowed, so this can't be used as an open proxy.
+const mirrorSet = { key: '', set: null, t: 0 };
+async function mirrorAllowed(u) {
+  const key = repo.ok ? repo.head : 'gh';
+  if (mirrorSet.key !== key || !mirrorSet.set || (!repo.ok && Date.now() - mirrorSet.t > 300e3)) {
+    let text = '';
+    try {
+      if (repo.ok) text = await git(['--git-dir', PANES_GIT, 'show', repo.head + ':versions.json'], { maxBuffer: 64 << 20 });
+      else { const r = await fetch('https://raw.githubusercontent.com/' + PANES_REPO + '/' + PANES_BRANCH + '/versions.json', { signal: AbortSignal.timeout(15000) }); text = r.ok ? await r.text() : ''; }
+    } catch (e) { text = ''; }
+    const set = new Set();
+    try { for (const g of JSON.parse(text).games || []) for (const v of g.versions || []) { if (v.mirror) set.add(v.mirror); if (/^https?:\/\//.test(v.file || '')) set.add(v.file); } } catch (e) {}
+    if (set.size) { mirrorSet.key = key; mirrorSet.set = set; mirrorSet.t = Date.now(); }
+  }
+  return !!(mirrorSet.set && mirrorSet.set.has(u));
+}
+async function serveMirror(req, res, u) {
+  if (!u || !/^https:\/\//.test(u) || !(await mirrorAllowed(u))) return fail(res, 403, 'That file isn’t a Panes game mirror.');
+  let up;
+  try { up = await fetch(u, { headers: { 'User-Agent': 'panes-server', 'Accept-Encoding': 'identity' }, signal: AbortSignal.timeout(120000) }); }
+  catch (e) { return fail(res, 502, 'Couldn’t reach the game’s mirror.'); }
+  if (!up.ok) { try { up.body && up.body.cancel(); } catch (e) {} return fail(res, up.status === 404 ? 404 : 502, up.status === 404 ? 'Not found.' : 'Mirror error (HTTP ' + up.status + ').'); }
+  const h = Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }, PR_OPEN);
+  if (up.headers.get('content-length') && !up.headers.get('content-encoding')) h['Content-Length'] = up.headers.get('content-length');
+  res.writeHead(200, h);
+  if (req.method === 'HEAD' || !up.body) { try { up.body && up.body.cancel(); } catch (e) {} return res.end(); }
+  require('stream').Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+}
+async function servePanesRepo(req, res, p, url) {
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'Method not allowed.');
   let rest; try { rest = decodeURIComponent(p.replace(/^\/panesrepo\/?/, '')); } catch (e) { return fail(res, 400, 'Bad path.'); }
+  if (rest === 'mirror') return serveMirror(req, res, url ? url.searchParams.get('u') : '');
   if (rest === '@head') {
     const sha = repo.ok ? repo.head : await githubHead();
     res.writeHead(sha ? 200 : 503, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, PR_OPEN));

@@ -114,12 +114,15 @@
   var dl = null; // {g, v, got, total, ctrl, promise}
   function fetchGame(g, v, onProgress, ctrl) {
     // Try the copy in this repo first; if it isn't uploaded yet, use the version's "mirror" URL.
+    // When Panes comes from a Panes server (/panesrepo/), mirrors come through it too: networks that block
+    // raw.githubusercontent.com would otherwise stop most games from downloading.
     function get(url) { return fetch(url, { cache: 'no-store', signal: ctrl && ctrl.signal }); }
+    var own = /^(.*\/panesrepo\/)/.exec(CFG.base), mirror = v.mirror && (own ? own[1] + 'mirror?u=' + encodeURIComponent(v.mirror) : v.mirror);
     return get(versionUrl(v)).then(function (r) {
-      if (r.status === 404 && v.mirror) return get(v.mirror);
+      if (r.status === 404 && mirror) return get(mirror);
       return r;
     }, function (e) {
-      if (v.mirror && !(e && e.name === 'AbortError')) return get(v.mirror);
+      if (mirror && !(e && e.name === 'AbortError')) return get(mirror);
       throw e;
     }).then(function (r) {
       if (r.status === 404) throw new Error('versions/' + v.file + ' was not found in the repo.');

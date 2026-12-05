@@ -12,7 +12,8 @@ The server hosts Panes itself at `/panesrepo/`: it keeps a copy of this repo (a 
 session (`/panesrepo/@head`, `/panesrepo/<commit>/<path>`). The bookmark loads only from there, so GitHub can be
 blocked. It opens the `/panes/` page on the server instead if the site blocks outside downloads (strict
 Content-Security-Policy). The `/getpanes` page fills in its own domain, so a bookmark made there loads from it. The server needs `git` installed; without it,
-`/panesrepo/` passes files through from GitHub. The default server address in the bookmark is `infoforscholars.com`.
+`/panesrepo/` passes files through from GitHub. Games whose file is a `mirror` URL in versions.json also download
+through the server (`/panesrepo/mirror?u=…`, limited to the mirror URLs listed there), so they work where GitHub is blocked. The default server address in the bookmark is `infoforscholars.com`.
 
 ```
 eaglercraft-launcher/
