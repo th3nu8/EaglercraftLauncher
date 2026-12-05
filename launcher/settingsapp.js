@@ -248,6 +248,43 @@
       row(s, 'Do not disturb', 'Notifications still collect in the clock panel, but don’t pop up.', toggle(p.dnd, function (v) { set('dnd', v); }));
       row(s, 'Play a sound', null, toggle(p.notifSound, function (v) { set('notifSound', v); }));
       row(s, 'Concord messages', 'Which Concord messages pop up when Concord isn’t in front.', seg([['all', 'All'], ['mentions', 'DMs & mentions'], ['off', 'None']], p.concordNotif || 'mentions', function (v) { set('concordNotif', v); }));
+      emailSection();
+    }
+
+    /* Email notifications (opt-in): an address confirmed by email, then which things to hear about while offline */
+    var mailState = null;
+    function emailSection() {
+      var e = o.getEngine(), s = section('Email notifications');
+      if (!e || !e.signedIn()) { row(s, 'Get emails when you’re away', 'Sign in to turn on email notifications.', null); return; }
+      var body = el('div'); s.appendChild(body);
+      function api(json) { return json ? e.api('POST', '/api/email', { json: json }) : e.api('GET', '/api/email'); }
+      function paint(d) {
+        mailState = d; body.textContent = '';
+        if (!d.configured && !d.addr) { row(body, 'Get emails when you’re away', 'Email isn’t set up on this Panes server yet.', null); return; }
+        if (!d.addr) {
+          var inp = el('input', 'st-in'); inp.type = 'email'; inp.placeholder = 'you@example.com'; inp.autocomplete = 'email';
+          var go = btn('Turn on', function () {
+            var v = inp.value.trim(); if (!v) { inp.focus(); return; }
+            go.disabled = true; go.textContent = 'Sending…';
+            api({ addr: v }).then(function (r) { paint(r); toast('Check ' + r.addr + ' for a confirmation email.'); }, function (err) { go.disabled = false; go.textContent = 'Turn on'; toast(err.message); });
+          }, 'acc');
+          inp.onkeydown = function (ev) { if (ev.key === 'Enter') go.onclick(); };
+          var wrap = el('div', 'st-mailin'); wrap.appendChild(inp); wrap.appendChild(go);
+          row(body, 'Get emails when you’re away', 'Direct messages, friend requests, Concord mentions and announcements, sent at most every 15 minutes. Off unless you turn it on.', wrap);
+          return;
+        }
+        var acts = el('div', 'st-mailin');
+        if (!d.verified) acts.appendChild(btn('Resend', function () { api({ addr: d.addr, resend: true }).then(function (r) { paint(r); toast('Sent another confirmation email.'); }, function (err) { toast(err.message); }); }));
+        acts.appendChild(btn('Change', function () { var v = prompt('New email address', d.addr); if (v && v.trim() && v.trim().toLowerCase() !== d.addr) api({ addr: v.trim() }).then(function (r) { paint(r); toast('Check ' + r.addr + ' for a confirmation email.'); }, function (err) { toast(err.message); }); }));
+        acts.appendChild(btn('Turn off', function () { if (confirm('Stop all Panes emails and remove ' + d.addr + '?')) api({ addr: '' }).then(paint, function (err) { toast(err.message); }); }, 'danger'));
+        row(body, d.addr, d.verified ? 'Confirmed. Emails only come while you’re offline, and each one has an unsubscribe link.' : '⚠ Not confirmed yet. Open the link in the email we sent to start getting notifications.', acts);
+        Object.keys(d.kinds).forEach(function (k) {
+          var r = row(body, d.kinds[k], null, toggle(d.want[k], function (v) { var w = {}; w[k] = v; api({ want: w }).then(paint, function (err) { toast(err.message); }); }));
+          if (!d.verified) r.classList.add('st-dim');
+        });
+      }
+      if (mailState) paint(mailState);
+      api().then(paint, function (err) { body.textContent = ''; row(body, 'Email notifications', err.message, null); });
     }
 
     /* ---------------- Account ---------------- */

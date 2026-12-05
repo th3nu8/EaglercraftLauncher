@@ -586,3 +586,6 @@ html.mist-logo .brand-ico{background:var(--mist-logo) center/contain no-repeat;b
 /* ---------------- Imitator ---------------- */
 .win-imitator .win-body{background:#0e1015;padding:0;overflow:hidden}
 .im-frame{display:block;width:100%;height:100%;border:0;background:#0e1015}
+.st-mailin{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.st-mailin .st-in{min-width:220px}
+.st-row.st-dim{opacity:.55}

@@ -1,5 +1,6 @@
 server/paypal.json
 server/admins.json
 server/patreon.json
+server/mail.json
 __pycache__/
 *.pyc

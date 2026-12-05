@@ -274,6 +274,23 @@ That friendship can't be removed and doesn't count towards friend achievements.
 Personalisation is saved to your account (`/api/prefs` on the Mist server), so it follows you to any
 computer. Guests' settings stay on that device.
 
+### Email notifications (opt-in)
+
+In **Settings › Notifications › Email notifications**, players can add an email address, confirm it from the
+link they're sent, and choose what to hear about: direct messages, friend requests, Concord replies and
+@mentions (all only while they're offline, and dropped if they've already read them), and Panes announcements.
+Emails are batched: one every 15 minutes at most and 12 a day per player, each with a one-click unsubscribe link.
+Confirm and unsubscribe links show a button, so email scanners opening them can't act on them.
+
+The server sends mail through any SMTP account. Put it in `server/mail.json` (next to server.js, not committed):
+
+```json
+{ "smtp": "smtps://user:password@smtp.example.com:465", "from": "Panes <noreply@example.com>", "publicUrl": "https://infoforscholars.com" }
+```
+
+or set `SMTP_URL`, `MAIL_FROM` and `PUBLIC_URL`. `smtp://…:587` upgrades with STARTTLS. URL-encode special
+characters in the password (`@` → `%40`). Until it's set up, Settings says email isn't available on the server.
+
 ### Panes Store and Imitator (emulator)
 
 The **Panes Store** (orange bag on the taskbar) holds optional apps. Mist, Concord, Gleam and Settings are always

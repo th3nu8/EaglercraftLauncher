@@ -2135,6 +2135,205 @@ function ccRateLimited(uid, n, ms) {
   return ++h.n > n;
 }
 
+/* ---------------- email notifications (opt-in) ----------------
+ * Players add an email address in Settings › Notifications, confirm it from a link, and choose what they hear
+ * about: direct messages, friend requests, Concord replies/@mentions (only while they're offline) and Panes
+ * announcements. Emails are batched: at most one every MAIL_GAP minutes and MAIL_DAY_MAX a day per player,
+ * and every email has a one-click unsubscribe link.
+ * Sending needs an SMTP account (any provider: Gmail app password, Zoho, Resend, Brevo, your own server…),
+ * given as environment variables or in mail.json next to server.js:
+ *   { "smtp": "smtps://user:password@smtp.example.com:465", "from": "Panes <noreply@example.com>",
+ *     "publicUrl": "https://infoforscholars.com" }
+ * (smtp:// on port 587 upgrades with STARTTLS.) Env: SMTP_URL, MAIL_FROM, PUBLIC_URL. */
+const mailNet = require('net'), mailTls = require('tls');
+db.mail = db.mail || {};   // uid -> { addr, ok, tok, want: {dm, friend, mention, news}, base, last, day: {d, n}, q: [], vsent: [] }
+const MAIL_KINDS = { dm: 'Direct messages', friend: 'Friend requests', mention: 'Concord replies and @mentions', news: 'Panes announcements' };
+const MAIL_GAP = (+process.env.MAIL_GAP_MIN || 15) * 60e3, MAIL_DELAY = (process.env.MAIL_DELAY_MIN != null ? +process.env.MAIL_DELAY_MIN : 3) * 60e3, MAIL_DAY_MAX = 12;
+function mailConfig() {
+  let f = {}; try { f = JSON.parse(fs.readFileSync(path.join(__dirname, 'mail.json'), 'utf8')); } catch (e) {}
+  const smtp = process.env.SMTP_URL || f.smtp || '', from = process.env.MAIL_FROM || f.from || '';
+  return smtp && from ? { smtp, from, publicUrl: String(process.env.PUBLIC_URL || f.publicUrl || '').replace(/\/+$/, '') } : null;
+}
+const mailRec = uid => db.mail[uid] || null;
+const validEmail = a => /^[^\s@<>()",;:\\]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(a) && a.length <= 254;
+function mailBase(rec) { const c = mailConfig(); return (c && c.publicUrl) || rec.base || ''; }
+function mailEsc(s) { return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
+
+// A small SMTP client (implicit TLS on 465, or STARTTLS), so the server needs no extra packages.
+function smtpSend(cfg, to, subject, text, html, extraHeaders) {
+  return new Promise((resolve, reject) => {
+    let u; try { u = new URL(cfg.smtp); } catch (e) { return reject(new Error('Bad SMTP URL')); }
+    const secure = u.protocol === 'smtps:', host = u.hostname, port = +u.port || (secure ? 465 : 587);
+    const local = host === 'localhost' || host === '127.0.0.1';
+    let sock, buf = '', waiting = null, done = false;
+    const fromAddr = (/<([^>]+)>/.exec(cfg.from) || [, cfg.from])[1].trim();
+    function finish(err) { if (done) return; done = true; try { sock.end(); } catch (e) {} err ? reject(err) : resolve(); }
+    function onData(d) {
+      buf += d.toString('utf8');
+      if (!waiting) return;
+      // a reply is one or more "250-..." lines ending with a complete "250 ..." line
+      const lines = buf.split(/\r?\n/);
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (!/^\d{3}[ -]?/.test(lines[i])) continue;
+        if (lines[i][3] === '-') continue;
+        const reply = lines.slice(0, i + 1);
+        buf = lines.slice(i + 1).join('\r\n');
+        const w = waiting; waiting = null;
+        return w({ code: +lines[i].slice(0, 3), text: reply.map(l => l.slice(4)).join('\n') });
+      }
+    }
+    function read() { return new Promise(r => { waiting = r; onData(Buffer.alloc(0)); }); }
+    async function cmd(line, ok) {
+      if (line !== null) sock.write(line + '\r\n');
+      const r = await read();
+      if (!(ok || [250]).includes(r.code)) throw new Error('SMTP ' + r.code + ' ' + r.text.split('\n')[0]);
+      return r;
+    }
+    function attach(s) { sock = s; s.setTimeout(30000, () => finish(new Error('SMTP timed out'))); s.on('data', onData); s.on('error', e => finish(e)); }
+    (async () => {
+      attach(secure ? mailTls.connect({ host, port, servername: host }) : mailNet.connect({ host, port }));
+      await cmd(null, [220]);
+      let ehlo = await cmd('EHLO panes.local');
+      if (!secure) {
+        if (/STARTTLS/i.test(ehlo.text)) {
+          await cmd('STARTTLS', [220]);
+          sock.removeAllListeners('data'); buf = '';
+          await new Promise((res2, rej2) => { const t = mailTls.connect({ socket: sock, servername: host }, res2); t.on('error', rej2); attach(t); });
+          ehlo = await cmd('EHLO panes.local');
+        } else if (!local && !process.env.SMTP_ALLOW_PLAIN) throw new Error('The SMTP server doesn’t offer STARTTLS (use smtps:// on port 465)');
+      }
+      if (u.username) {
+        const user = decodeURIComponent(u.username), pass = decodeURIComponent(u.password);
+        if (/AUTH[ =][^\n]*PLAIN/i.test(ehlo.text)) await cmd('AUTH PLAIN ' + Buffer.from('\0' + user + '\0' + pass).toString('base64'), [235]);
+        else { await cmd('AUTH LOGIN', [334]); await cmd(Buffer.from(user).toString('base64'), [334]); await cmd(Buffer.from(pass).toString('base64'), [235]); }
+      }
+      await cmd('MAIL FROM:<' + fromAddr + '>');
+      await cmd('RCPT TO:<' + to + '>', [250, 251]);
+      await cmd('DATA', [354]);
+      const b = 'b' + crypto.randomBytes(12).toString('hex'), enc = s => '=?UTF-8?B?' + Buffer.from(s).toString('base64') + '?=';
+      const b64 = s => Buffer.from(s).toString('base64').replace(/.{76}/g, '$&\r\n');
+      const head = Object.assign({ From: cfg.from, To: to, Subject: enc(subject), Date: new Date().toUTCString(),
+        'Message-ID': '<' + crypto.randomBytes(12).toString('hex') + '@' + (fromAddr.split('@')[1] || 'panes') + '>', 'MIME-Version': '1.0',
+        'Content-Type': 'multipart/alternative; boundary="' + b + '"' }, extraHeaders || {});
+      const msg = Object.keys(head).map(k => k + ': ' + head[k]).join('\r\n') + '\r\n\r\n' +
+        '--' + b + '\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + b64(text) + '\r\n' +
+        '--' + b + '\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + b64(html) + '\r\n--' + b + '--';
+      await cmd(msg.replace(/^\./gm, '..') + '\r\n.');
+      sock.write('QUIT\r\n'); finish();
+    })().catch(finish);
+  });
+}
+function mailLinks(uid, rec) {
+  const base = mailBase(rec), q = '?u=' + encodeURIComponent(uid) + '&t=' + rec.tok;
+  return { open: base + '/panes/', stop: base + '/email/stop' + q, verify: base + '/email/verify' + q };
+}
+function mailHtml(title, bodyHtml, links, footer) {
+  return '<!doctype html><html><body style="margin:0;background:#f1f3f7;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1f2430">' +
+    '<div style="max-width:520px;margin:0 auto;padding:28px 18px"><div style="font-weight:800;font-size:18px;color:#5b68f0;margin-bottom:14px">◭ Panes</div>' +
+    '<div style="background:#fff;border-radius:12px;padding:22px 24px"><h2 style="margin:0 0 12px;font-size:19px">' + mailEsc(title) + '</h2>' + bodyHtml +
+    '<p style="margin:20px 0 0"><a href="' + mailEsc(links.open) + '" style="display:inline-block;background:#5b68f0;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:8px">Open Panes</a></p></div>' +
+    '<p style="font-size:12px;color:#6b7280;margin:14px 4px">' + footer + '</p></div></body></html>';
+}
+async function sendVerify(uid) {
+  const cfg = mailConfig(), rec = mailRec(uid), u = userById(uid);
+  if (!cfg || !rec || !u) return false;
+  const L = mailLinks(uid, rec);
+  const text = 'Hi ' + u.name + ',\n\nConfirm this address to get Panes email notifications:\n' + L.verify + '\n\nIf you didn’t ask for this, ignore this email and you won’t hear from us.';
+  const html = mailHtml('Confirm your email', '<p>Hi ' + mailEsc(u.name) + ', confirm this address to get Panes email notifications.</p>' +
+    '<p><a href="' + mailEsc(L.verify) + '" style="color:#5b68f0;font-weight:600">Confirm my email</a></p>', { open: L.verify }, 'If you didn’t ask for this, ignore this email and you won’t hear from us.');
+  await smtpSend(cfg, rec.addr, 'Confirm your email for Panes', text, html.replace('>Open Panes<', '>Confirm<'));
+  return true;
+}
+// Something happened that a player may want an email about. Only kept if they opted in and are offline.
+function mailQueue(uid, kind, item) {
+  const rec = mailRec(uid);
+  if (!rec || !rec.ok || !rec.want || !rec.want[kind] || !mailConfig()) return;
+  if (kind !== 'news' && presenceOf(uid).state !== 'offline') return;
+  rec.q = rec.q || [];
+  if (rec.q.length >= 60) rec.q.shift();
+  rec.q.push(Object.assign({ k: kind, at: Date.now() }, item));
+  saveDbSoon();
+}
+let mailBusy = false;
+async function mailTick() {
+  const cfg = mailConfig(); if (!cfg || mailBusy) return;
+  mailBusy = true;
+  try {
+    const now = Date.now(), today = new Date().toISOString().slice(0, 10);
+    for (const [uid, rec] of Object.entries(db.mail)) {
+      if (!rec.ok || !rec.q || !rec.q.length) continue;
+      const u = userById(uid); if (!u) { delete db.mail[uid]; continue; }
+      if (now - (rec.last || 0) < MAIL_GAP || now - rec.q[0].at < MAIL_DELAY) continue;
+      if (rec.day && rec.day.d === today && rec.day.n >= MAIL_DAY_MAX) continue;
+      // drop whatever they've seen since: read DMs, handled friend requests, anything before they came back
+      const seen = presenceOf(uid).state !== 'offline' ? now : (soc(uid).lastSeen || 0);
+      const me = soc(uid);
+      const items = rec.q.filter(x => x.k === 'news' || (x.at > seen &&
+        (x.k !== 'dm' || unreadFrom(uid, x.from) > 0) && (x.k !== 'friend' || me.incoming.includes(x.from))));
+      rec.q = [];
+      if (!items.length) { saveDbSoon(); continue; }
+      const dms = {}, friends = [], mentions = [], news = [];
+      for (const x of items) {
+        if (x.k === 'dm') (dms[x.from] = dms[x.from] || []).push(x);
+        else if (x.k === 'friend') { if (!friends.includes(x.from)) friends.push(x.from); }
+        else if (x.k === 'mention') mentions.push(x); else if (x.k === 'news') news.push(x);
+      }
+      const t = [], h = [], line = (plain, rich) => { t.push(plain); h.push('<p style="margin:0 0 10px">' + rich + '</p>'); };
+      const quote = s => s ? ' “' + String(s).slice(0, 140) + (String(s).length > 140 ? '…' : '') + '”' : '';
+      const dmCount = Object.values(dms).reduce((n, l) => n + l.length, 0);
+      for (const [from, l] of Object.entries(dms)) {
+        const last = l[l.length - 1].text || (l[l.length - 1].att ? '(image)' : '');
+        line(ccName(from) + ' sent you ' + (l.length > 1 ? l.length + ' messages' : 'a message') + ':' + quote(last),
+          '<b>' + mailEsc(ccName(from)) + '</b> sent you ' + (l.length > 1 ? l.length + ' messages' : 'a message') + (last ? ': <span style="color:#4b5563">' + mailEsc(quote(last)) + '</span>' : ''));
+      }
+      for (const f of friends) line(ccName(f) + ' sent you a friend request.', '<b>' + mailEsc(ccName(f)) + '</b> sent you a friend request.');
+      for (const m of mentions.slice(-5)) line(ccName(m.from) + (m.reply ? ' replied to you' : ' mentioned you') + ' in #' + m.chan + ' (' + m.server + '):' + quote(m.text),
+        '<b>' + mailEsc(ccName(m.from)) + '</b> ' + (m.reply ? 'replied to you' : 'mentioned you') + ' in <b>#' + mailEsc(m.chan) + '</b> · ' + mailEsc(m.server) + ': <span style="color:#4b5563">' + mailEsc(quote(m.text)) + '</span>');
+      if (mentions.length > 5) line('…and ' + (mentions.length - 5) + ' more in Concord.', '…and ' + (mentions.length - 5) + ' more in Concord.');
+      for (const n of news) line('Announcement: ' + n.text, '📣 <b>Announcement:</b> ' + mailEsc(n.text));
+      const parts = [];
+      if (dmCount) parts.push(dmCount + ' new message' + (dmCount > 1 ? 's' : ''));
+      if (friends.length) parts.push(friends.length + ' friend request' + (friends.length > 1 ? 's' : ''));
+      if (mentions.length) parts.push(mentions.length + ' Concord mention' + (mentions.length > 1 ? 's' : ''));
+      const subject = parts.length ? parts.join(', ').replace(/^./, c => c.toUpperCase()) + ' on Panes' : 'News from Panes';
+      const L = mailLinks(uid, rec);
+      const foot = 'You get these because you turned on email notifications in Panes (Settings › Notifications). ';
+      try {
+        await smtpSend(cfg, rec.addr, subject, 'Hi ' + u.name + ',\n\n' + t.join('\n') + '\n\nOpen Panes: ' + L.open + '\n\n' + foot + 'Unsubscribe: ' + L.stop,
+          mailHtml(subject, h.join(''), L, mailEsc(foot) + '<a href="' + mailEsc(L.stop) + '" style="color:#6b7280">Unsubscribe</a>'),
+          { 'List-Unsubscribe': '<' + L.stop + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
+        rec.last = now; rec.day = rec.day && rec.day.d === today ? { d: today, n: rec.day.n + 1 } : { d: today, n: 1 };
+      } catch (e) { console.error('mail to ' + u.name + ': ' + e.message); rec.last = now; }
+      saveDbSoon();
+    }
+  } finally { mailBusy = false; }
+}
+setInterval(() => { mailTick().catch(e => console.error('mail: ' + e.message)); }, +process.env.MAIL_TICK_MS || 30e3).unref();
+function mailView(uid) {
+  const rec = mailRec(uid) || {};
+  const want = {}; for (const k of Object.keys(MAIL_KINDS)) want[k] = !!(rec.want && rec.want[k]);
+  return { configured: !!mailConfig(), addr: rec.addr || '', verified: !!rec.ok, want, kinds: MAIL_KINDS };
+}
+const mailPage = (title, text, form) => '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + mailEsc(title) + ' · Panes</title>' +
+  '<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1117;color:#e6e8ee;font:16px/1.5 system-ui,-apple-system,sans-serif;text-align:center;padding:20px">' +
+  '<div style="max-width:440px"><div style="font-size:40px">◭</div><h2>' + mailEsc(title) + '</h2><p style="color:#9aa1ad">' + text + '</p>' + (form || '') + '</div>';
+// /email/verify and /email/stop: a button confirms (so email scanners opening the link don't act on it)
+async function serveEmailLink(req, res, p, url) {
+  const uid = url.searchParams.get('u') || '', tok = url.searchParams.get('t') || '', rec = mailRec(uid);
+  const html = (s, b) => { res.writeHead(s, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(b); };
+  const good = rec && tok && rec.tok && tok.length === rec.tok.length && crypto.timingSafeEqual(Buffer.from(tok), Buffer.from(rec.tok));
+  if (!good) return html(404, mailPage('Link expired', 'This link is no longer valid. You can manage email notifications in Panes, under Settings › Notifications.'));
+  const verify = p === '/email/verify';
+  if (req.method === 'POST') {
+    if (verify) { rec.ok = true; rec.q = []; } else { rec.want = {}; rec.q = []; }
+    await saveDb();
+    return html(200, verify ? mailPage('Email confirmed', 'You’ll get the Panes notifications you picked at ' + mailEsc(rec.addr) + '. Change them any time in Settings › Notifications.')
+      : mailPage('Unsubscribed', 'You won’t get any more Panes emails at ' + mailEsc(rec.addr) + '. You can turn them back on in Settings › Notifications.'));
+  }
+  const btn = '<form method="post"><button style="font:inherit;font-weight:600;color:#fff;background:#5b68f0;border:0;border-radius:9px;padding:11px 22px;cursor:pointer">' + (verify ? 'Confirm my email' : 'Unsubscribe') + '</button></form>';
+  return html(200, verify ? mailPage('Confirm your email', 'Get Panes notifications at ' + mailEsc(rec.addr) + '?', btn) : mailPage('Unsubscribe from Panes emails?', 'Stop all Panes notification emails to ' + mailEsc(rec.addr) + '.', btn));
+}
+
 /* ---------------- routes ---------------- */
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -2147,6 +2346,7 @@ async function handle(req, res) {
   }
   if (/^\/panesrepo(\/|$)/.test(p)) return servePanesRepo(req, res, p);
   if (p === '/panes' || p === '/panes/') return servePanesStart(req, res);
+  if ((p === '/email/verify' || p === '/email/stop') && (req.method === 'GET' || req.method === 'POST')) return serveEmailLink(req, res, p, url);
   if (req.method === 'GET' || req.method === 'HEAD') {
     // Front page is Grant Canyon (public/grantcanyon/); the Mist bookmark page (public/index.html) lives at /getmist.
     if (p === '/' && await serveStatic(req, res, '/grantcanyon/index.html')) return;
@@ -2283,6 +2483,34 @@ async function handle(req, res) {
   const user = authUser(req);
   if (p.startsWith('/api/') && !user) return fail(res, 401, 'Signed out. Please sign in again.');
 
+  // Email notifications: GET shows them, POST { addr, want } saves (a new address gets a confirmation email)
+  if (p === '/api/email') {
+    if (req.method === 'GET') return send(res, 200, mailView(user.id));
+    if (req.method === 'POST') {
+      let body; try { body = await readJson(req); } catch (e) { return fail(res, 400, 'Bad request.'); }
+      const cfg = mailConfig();
+      let rec = mailRec(user.id);
+      const addr = String(body.addr ?? (rec ? rec.addr : '')).trim().toLowerCase();
+      if (!addr) { delete db.mail[user.id]; await saveDb(); return send(res, 200, mailView(user.id)); }
+      if (!cfg) return fail(res, 503, 'Email isn’t set up on this server yet.');
+      if (!validEmail(addr)) return fail(res, 400, 'That doesn’t look like an email address.');
+      if (!rec) rec = db.mail[user.id] = { want: { dm: true, friend: true, mention: true, news: true } };
+      if (body.want && typeof body.want === 'object') for (const k of Object.keys(MAIL_KINDS)) if (k in body.want) rec.want[k] = !!body.want[k];
+      const host = req.headers['x-forwarded-host'] || req.headers.host, proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0];
+      if (host && !/^(localhost|127\.)/.test(host) || !rec.base) rec.base = proto + '://' + host;
+      let sent = false;
+      if (addr !== rec.addr || body.resend) {
+        const now = Date.now(); rec.vsent = (rec.vsent || []).filter(t => now - t < 3600e3);
+        if (rec.vsent.length >= 3) return fail(res, 429, 'Too many confirmation emails. Try again in an hour.');
+        if (addr !== rec.addr) { rec.addr = addr; rec.ok = false; rec.q = []; rec.tok = crypto.randomBytes(18).toString('base64url'); }
+        rec.vsent.push(now);
+        try { sent = await sendVerify(user.id); } catch (e) { console.error('mail verify: ' + e.message); await saveDb(); return fail(res, 502, 'Couldn’t send the confirmation email. Check the address and try again.'); }
+      }
+      await saveDb();
+      return send(res, 200, Object.assign(mailView(user.id), { sent }));
+    }
+  }
+
   // Desktop settings (wallpaper, colours, taskbar...) that follow the account
   if (p === '/api/prefs') {
     db.prefs = db.prefs || {};
@@ -2367,6 +2595,10 @@ async function handle(req, res) {
       stats(user.id).msgs++; checkAch(user.id);
       ccTyping.delete(user.id + ':' + f.c.id);
       ccEmit({ server: f.sv.id }, { type: 'msg', server: f.sv.id, channel: f.c.id, message: ccMsgView(msg), look: lookOf(user.id), lookName: user.name });
+      // email: the person replied to, and anyone @mentioned who's in this server
+      const told = new Set([user.id]), mailIt = (uid, reply) => { if (told.has(uid) || !f.sv.members[uid]) return; told.add(uid); mailQueue(uid, 'mention', { from: user.id, reply, text: text.slice(0, 200), chan: f.c.name, server: f.sv.name }); };
+      if (msg.reply) mailIt(msg.reply.uid, true);
+      for (const m of text.matchAll(/(?:^|\W)@([\w.-]{2,24})/g)) { const t = userByName(m[1]); if (t) mailIt(t.id, false); }
       saveDbSoon();
       return send(res, 200, { message: ccMsgView(msg) });
     }
@@ -2797,6 +3029,7 @@ async function handle(req, res) {
       db.announcement = { id: crypto.randomBytes(6).toString('hex'), text, by: user.name, at: now, until: hours ? now + hours * 3600e3 : 0 };
       await saveDb();
       console.log('admin: ' + user.name + ' announced: ' + text);
+      for (const uid of Object.keys(db.mail)) mailQueue(uid, 'news', { text: text.slice(0, 500) });
       return send(res, 200, { announcement: currentAnnouncement() });
     }
     if (req.method === 'POST' && p === '/api/admin/user') {
@@ -2877,6 +3110,7 @@ async function handle(req, res) {
       if (!isOwnerId(user.id) && friendCount(user.id) >= MAX_FRIENDS) return fail(res, 400, 'Friend list is full.');
       if (them.incoming.length >= 100) return fail(res, 400, 'They have too many pending requests.');
       me.outgoing.push(other.id); them.incoming.push(user.id); await saveDb(); ping();
+      mailQueue(other.id, 'friend', { from: user.id });
       return send(res, 200, { ok: true });
     }
     if (action === 'accept') {
@@ -3080,6 +3314,7 @@ async function handle(req, res) {
       stats(user.id).msgs++; checkAch(user.id);
       await saveDb();
       ccEmit({ to: [other.id] }, { type: 'dm', with: user.name, message: { id: msg.id, from: user.name, mine: false, text, at: msg.at, att: av } });
+      mailQueue(other.id, 'dm', { from: user.id, text: text.slice(0, 200), att: !!att.length });
       ccEmit({ to: [user.id] }, { type: 'dm', with: other.name, message: { id: msg.id, from: user.name, mine: true, text, at: msg.at, att: av } });
       return send(res, 200, { message: { id: msg.id, from: user.name, mine: true, text, at: msg.at, att: av } });
     }
