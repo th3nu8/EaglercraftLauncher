@@ -9,10 +9,10 @@ repo (the repo keeps its old name, EaglercraftLauncher, so existing bookmarks ke
 The bookmark page is `/getpanes` on the server (the old `/getmist` still works).
 The server hosts Panes itself at `/panesrepo/`: it keeps a copy of this repo (a bare git clone in
 `DATA_DIR/panesrepo.git`, fetched from GitHub every minute) and serves its files, pinned to one commit per
-session (`/panesrepo/@head`, `/panesrepo/<commit>/<path>`). The bookmark loads from there, so GitHub can be
-blocked. It falls back to GitHub if the server can't be reached, and to the `/panes/` page on the server if the
-site blocks outside downloads (strict Content-Security-Policy). The server needs `git` installed; without it,
-`/panesrepo/` passes files through from GitHub. The server address is in the bookmark (`infoforscholars.com`).
+session (`/panesrepo/@head`, `/panesrepo/<commit>/<path>`). The bookmark loads only from there, so GitHub can be
+blocked. It opens the `/panes/` page on the server instead if the site blocks outside downloads (strict
+Content-Security-Policy). The `/getpanes` page fills in its own domain, so a bookmark made there loads from it. The server needs `git` installed; without it,
+`/panesrepo/` passes files through from GitHub. The default server address in the bookmark is `infoforscholars.com`.
 
 ```
 eaglercraft-launcher/
