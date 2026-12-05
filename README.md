@@ -280,6 +280,9 @@ In **Settings › Notifications › Email notifications**, players can add an em
 link they're sent, and choose what to hear about: direct messages, friend requests, Concord replies and
 @mentions (all only while they're offline, and dropped if they've already read them), and Panes announcements.
 Emails are batched: one every 15 minutes at most and 12 a day per player, each with a one-click unsubscribe link.
+Panes asks players who haven't added an email ("Get emails when you're away?") after they sign in, and once for
+everyone already signed in when the prompt first ships (`MAIL_ASK_V` in launcher/app.js; raise it to ask everyone
+again). "Don't ask again" stops it. It only appears once email is set up on the server.
 Confirm and unsubscribe links show a button, so email scanners opening them can't act on them.
 
 The quickest setup is `bash server/mail-setup.sh`: it asks for the email address and password, picks the

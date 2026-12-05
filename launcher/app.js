@@ -1103,7 +1103,7 @@
         var u = form.u.value.trim(), p = form.p.value;
         if (mode === 'register' && p !== form.p2.value) { err.textContent = 'Passwords don’t match.'; return; }
         goBtn.disabled = true; err.textContent = '';
-        engine.auth(mode, u, p).then(function () { closeModal(); toast('Signed in as ' + engine.user); if (!gameFrame) runSync(true); },
+        engine.auth(mode, u, p).then(function () { closeModal(); toast('Signed in as ' + engine.user); freshLogin = true; mailAskSoon(); if (!gameFrame) runSync(true); },
           function (e2) { err.textContent = e2.message; goBtn.disabled = false; });
       };
       box.appendChild(form);
@@ -1379,6 +1379,52 @@
 
   var social = null, clips = null, browser = null, pcConnect = null, lastUser;
   var shell = null, concord = null, settingsApp = null, mistWin = null;
+  /* Ask signed-in players whether they want email notifications: after they sign in, and once for everyone
+     when this arrives in an update (MAIL_ASK_V; raise it to ask everyone again). "Don't ask again" stops it. */
+  var MAIL_ASK_V = 1, freshLogin = false, mailAskTimer = null;
+  function mailAskSoon() {
+    clearTimeout(mailAskTimer);
+    mailAskTimer = setTimeout(function () {
+      if (!engine || !engine.signedIn() || !shell || document.querySelector('.sh-ask')) return;
+      var p = shell.prefs() || {}, user = engine.user;
+      if (p.mailAsk === 'never') { freshLogin = false; return; }
+      if (!freshLogin && (p.mailAskV || 0) >= MAIL_ASK_V) return;
+      freshLogin = false;
+      engine.api('GET', '/api/email').then(function (d) {
+        if (!engine.signedIn() || engine.user !== user) return;
+        shell.setPref('mailAskV', MAIL_ASK_V, true);
+        if (d && d.configured && !d.addr) mailAskShow();
+      }, function () {});
+    }, 2500);
+  }
+  function mailAskShow() {
+    var bg = el('div', 'sh-ask'), box = el('div', 'sh-askbox'); bg.appendChild(box);
+    function close() { bg.classList.add('out'); setTimeout(function () { bg.remove(); }, 200); }
+    box.appendChild(el('div', 'sh-askico', '✉️'));
+    box.appendChild(el('h3', null, 'Get emails when you’re away?'));
+    box.appendChild(el('p', null, 'Panes can email you about direct messages, friend requests and Concord mentions while you’re offline, plus Panes announcements. One email every 15 minutes at most, and you can unsubscribe any time.'));
+    var inp = el('input', 'sh-askin'); inp.type = 'email'; inp.placeholder = 'you@example.com'; inp.autocomplete = 'email';
+    var err = el('div', 'sh-askerr'), acts = el('div', 'sh-askacts');
+    var on = el('button', 'sh-btn acc', 'Turn on'), later = el('button', 'sh-btn', 'Not now'), never = el('button', 'sh-askno', 'Don’t ask again');
+    on.onclick = function () {
+      var v = inp.value.trim(); if (!v) { inp.focus(); return; }
+      on.disabled = true; on.textContent = 'Sending…'; err.textContent = '';
+      engine.api('POST', '/api/email', { json: { addr: v } }).then(function (r) {
+        box.textContent = '';
+        box.appendChild(el('div', 'sh-askico', '📬'));
+        box.appendChild(el('h3', null, 'Check your inbox'));
+        box.appendChild(el('p', null, 'We sent a link to ' + r.addr + '. Open it to start getting emails. You can choose what you get in Settings › Notifications.'));
+        var ok = el('button', 'sh-btn acc', 'OK'), a2 = el('div', 'sh-askacts'); ok.onclick = close; a2.appendChild(ok); box.appendChild(a2);
+      }, function (e) { on.disabled = false; on.textContent = 'Turn on'; err.textContent = e.message; });
+    };
+    inp.onkeydown = function (ev) { if (ev.key === 'Enter') on.onclick(); if (ev.key === 'Escape') close(); };
+    later.onclick = close;
+    never.onclick = function () { shell.setPref('mailAsk', 'never', true); close(); toast('You can still turn on email notifications in Settings › Notifications.'); };
+    box.appendChild(inp); box.appendChild(err);
+    acts.appendChild(never); acts.appendChild(later); acts.appendChild(on); box.appendChild(acts);
+    (document.getElementById('shell') || document.body).appendChild(bg);   // inside the desktop, for its theme colours
+    setTimeout(function () { inp.focus(); }, 50);
+  }
   function authChanged() {
     var u = engine && engine.signedIn() ? engine.user : null;
     if (u !== lastUser) { lastUser = u; ptToken = null; ptPromise = null; if (social) social.onAuthChange(); if (browser) browser.onAuthChange(); if (pcConnect) pcConnect.onAuthChange(); if (concord) concord.onAuthChange(); if (shell) shell.authChanged(); if (settingsApp) settingsApp.redraw(); pollAnnouncement(); }
@@ -1432,8 +1478,9 @@
       avatar: function (n, s) { return social ? social.avatar(n, s) : el('span', 'sh-guestav', n.charAt(0).toUpperCase()); },
       auth: function (mode, u, p) {
         if (!engine) return Promise.reject(new Error('No Panes server is set up.'));
-        return engine.auth(mode, u, p).then(function () { if (!gameFrame) runSync(false); });
+        return engine.auth(mode, u, p).then(function () { freshLogin = true; if (!gameFrame) runSync(false); });
       },
+      onLock: function (locked, guest) { if (!locked && !guest) mailAskSoon(); },
       signOut: function () { return engine && engine.signedIn() ? engine.signOut() : null; },
       games: desktopGames,
       showProfile: function (n) { shell.launch('mist'); go('profile', n); },
