@@ -1,7 +1,8 @@
 /*!
  * Panes — loader
  * The bookmarklet loads this file. It fetches the launcher UI + versions.json
- * from your GitHub repo and writes them into an about:blank window.
+ * from the Panes server's copy of the repo (/panesrepo/), or from GitHub, and writes them into an
+ * about:blank window.
  *
  * >>> EDIT THIS: point REPO at your own GitHub repository. <<<
  */
@@ -24,15 +25,17 @@
   }
 
   function pinCommit(win) {
-    if (window.EAGLER_LAUNCHER_BASE) return Promise.resolve();
+    // A Panes server hosting the repo at /panesrepo/ says which commit it has; GitHub's API does for GitHub.
+    var own = /\/panesrepo\/$/.test(BASE);
+    if (window.EAGLER_LAUNCHER_BASE && !own) return Promise.resolve();
     var done = false;
     return Promise.race([
-      win.fetch('https://api.github.com/repos/' + REPO.user + '/' + REPO.repo + '/commits/' + REPO.branch,
-        { headers: { Accept: 'application/vnd.github.sha' }, cache: 'no-store' })
+      win.fetch(own ? BASE + '@head' : 'https://api.github.com/repos/' + REPO.user + '/' + REPO.repo + '/commits/' + REPO.branch,
+        own ? { cache: 'no-store' } : { headers: { Accept: 'application/vnd.github.sha' }, cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (sha) {
           sha = String(sha).trim();
-          if (!done && /^[0-9a-f]{40}$/.test(sha)) BASE = 'https://raw.githubusercontent.com/' + REPO.user + '/' + REPO.repo + '/' + sha + '/';
+          if (!done && /^[0-9a-f]{40}$/.test(sha)) BASE = own ? BASE + sha + '/' : 'https://raw.githubusercontent.com/' + REPO.user + '/' + REPO.repo + '/' + sha + '/';
         }, function () {}),
       new Promise(function (res) { setTimeout(res, 4000); })
     ]).then(function () { done = true; });

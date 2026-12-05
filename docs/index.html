@@ -36,7 +36,7 @@ kbd{background:#2a3f53;border-radius:3px;padding:1px 6px;font-size:13px;color:#f
       <li>Show your bookmarks bar: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> (<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> on Mac).</li>
       <li>Drag this button up onto the bookmarks bar:</li>
     </ol>
-    <a class="drag" href="javascript:(()=&gt;{let w=open(&#x27;about:blank&#x27;,&#x27;_blank&#x27;);if(!w)return alert(&#x27;Allow pop-ups for this site, then click the bookmark again.&#x27;);let d=w.document;d.write(&#x27;&lt;title&gt;Panes&lt;/title&gt;&lt;body id=&quot;el-blank&quot; style=&quot;margin:0;background:#1b1b1b;color:#ccc;font:15px sans-serif;padding:24px&quot;&gt;Loading…&lt;/body&gt;&#x27;);d.close();fetch(&#x27;https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/loader.js?&#x27;+Date.now()).then(r=&gt;{if(!r.ok)throw &#x27;HTTP &#x27;+r.status;return r.text()}).then(c=&gt;{let s=d.createElement(&#x27;script&#x27;);s.textContent=c;d.body.appendChild(s)}).catch(()=&gt;{w.location.replace(&#x27;https://infoforscholars.com/panes/&#x27;)})})()" onclick="alert('Drag this button to your bookmarks bar instead of clicking it.');return false;">◭ Panes</a>
+    <a class="drag" href="javascript:(()=&gt;{let S=&#x27;https://infoforscholars.com&#x27;,w=open(&#x27;about:blank&#x27;,&#x27;_blank&#x27;);if(!w)return alert(&#x27;Allow pop-ups for this site, then click the bookmark again.&#x27;);let d=w.document;d.write(&#x27;&lt;title&gt;Panes&lt;/title&gt;&lt;body id=&quot;el-blank&quot; style=&quot;margin:0;background:#1b1b1b;color:#ccc;font:15px sans-serif;padding:24px&quot;&gt;Loading…&lt;/body&gt;&#x27;);d.close();let g=(b,q)=&gt;fetch(b+&#x27;loader.js&#x27;+q,{cache:&#x27;no-store&#x27;}).then(r=&gt;{if(!r.ok)throw r.status;return r.text()}).then(c=&gt;{w.EAGLER_LAUNCHER_BASE=q?&#x27;&#x27;:b;let s=d.createElement(&#x27;script&#x27;);s.textContent=c;d.body.appendChild(s)});g(S+&#x27;/panesrepo/&#x27;,&#x27;&#x27;).catch(()=&gt;g(&#x27;https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/&#x27;,&#x27;?&#x27;+Date.now())).catch(()=&gt;w.location.replace(S+&#x27;/panes/&#x27;))})()" onclick="alert('Drag this button to your bookmarks bar instead of clicking it.');return false;">◭ Panes</a>
     <div class="hint">Then go to any normal website and click <b>Panes</b> in your bookmarks bar.</div>
   </div>
 
@@ -47,7 +47,7 @@ kbd{background:#2a3f53;border-radius:3px;padding:1px 6px;font-size:13px;color:#f
       <li>Create a new bookmark (right-click the bookmarks bar → <b>Add page…</b>).</li>
       <li>Name it <b>Panes</b> and paste the code into the <b>URL</b> box.</li>
     </ol>
-    <textarea id="code" readonly>javascript:(()=&gt;{let w=open(&#x27;about:blank&#x27;,&#x27;_blank&#x27;);if(!w)return alert(&#x27;Allow pop-ups for this site, then click the bookmark again.&#x27;);let d=w.document;d.write(&#x27;&lt;title&gt;Panes&lt;/title&gt;&lt;body id=&quot;el-blank&quot; style=&quot;margin:0;background:#1b1b1b;color:#ccc;font:15px sans-serif;padding:24px&quot;&gt;Loading…&lt;/body&gt;&#x27;);d.close();fetch(&#x27;https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/loader.js?&#x27;+Date.now()).then(r=&gt;{if(!r.ok)throw &#x27;HTTP &#x27;+r.status;return r.text()}).then(c=&gt;{let s=d.createElement(&#x27;script&#x27;);s.textContent=c;d.body.appendChild(s)}).catch(()=&gt;{w.location.replace(&#x27;https://infoforscholars.com/panes/&#x27;)})})()</textarea>
+    <textarea id="code" readonly>javascript:(()=&gt;{let S=&#x27;https://infoforscholars.com&#x27;,w=open(&#x27;about:blank&#x27;,&#x27;_blank&#x27;);if(!w)return alert(&#x27;Allow pop-ups for this site, then click the bookmark again.&#x27;);let d=w.document;d.write(&#x27;&lt;title&gt;Panes&lt;/title&gt;&lt;body id=&quot;el-blank&quot; style=&quot;margin:0;background:#1b1b1b;color:#ccc;font:15px sans-serif;padding:24px&quot;&gt;Loading…&lt;/body&gt;&#x27;);d.close();let g=(b,q)=&gt;fetch(b+&#x27;loader.js&#x27;+q,{cache:&#x27;no-store&#x27;}).then(r=&gt;{if(!r.ok)throw r.status;return r.text()}).then(c=&gt;{w.EAGLER_LAUNCHER_BASE=q?&#x27;&#x27;:b;let s=d.createElement(&#x27;script&#x27;);s.textContent=c;d.body.appendChild(s)});g(S+&#x27;/panesrepo/&#x27;,&#x27;&#x27;).catch(()=&gt;g(&#x27;https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/&#x27;,&#x27;?&#x27;+Date.now())).catch(()=&gt;w.location.replace(S+&#x27;/panes/&#x27;))})()</textarea>
     <button id="copy">Copy code</button>
   </div>
 
@@ -56,7 +56,7 @@ kbd{background:#2a3f53;border-radius:3px;padding:1px 6px;font-size:13px;color:#f
     <ol>
       <li>If nothing happens, allow pop-ups for the site you're on and click it again.</li>
       <li>Some sites (Google, GitHub) block bookmarklets. Try it on a simpler page.</li>
-      <li>If a site or your network blocks Panes, the bookmark opens it from <b>infoforscholars.com/panes</b> instead. You can also go there directly.</li>
+      <li>If a site blocks the bookmark, it opens Panes at <b>infoforscholars.com/panes</b> instead. You can also go there directly.</li>
       <li>Bookmarklets don't run on the browser's new-tab page.</li>
     </ol>
   </div>

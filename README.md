@@ -7,10 +7,12 @@ screen, windows, taskbar and Start menu, with four apps: **Mist** (the game stor
 **Concord** (chat), **Gleam** (web browser) and **Settings**. Everything is served from this GitHub
 repo (the repo keeps its old name, EaglercraftLauncher, so existing bookmarks keep working).
 The bookmark page is `/getpanes` on the server (the old `/getmist` still works).
-If the bookmark can't load Panes where it was clicked (the site's Content-Security-Policy blocks outside
-downloads, or the network blocks raw.githubusercontent.com), it opens `/panes/` on the server instead. That page
-loads Panes from GitHub, or through the server's read-only mirror of this repo (`/panes/gh/<commit>/…`) when
-GitHub is blocked. The server address is in the bookmark, so change `infoforscholars.com` if you move servers.
+The server hosts Panes itself at `/panesrepo/`: it keeps a copy of this repo (a bare git clone in
+`DATA_DIR/panesrepo.git`, fetched from GitHub every minute) and serves its files, pinned to one commit per
+session (`/panesrepo/@head`, `/panesrepo/<commit>/<path>`). The bookmark loads from there, so GitHub can be
+blocked. It falls back to GitHub if the server can't be reached, and to the `/panes/` page on the server if the
+site blocks outside downloads (strict Content-Security-Policy). The server needs `git` installed; without it,
+`/panesrepo/` passes files through from GitHub. The server address is in the bookmark (`infoforscholars.com`).
 
 ```
 eaglercraft-launcher/
