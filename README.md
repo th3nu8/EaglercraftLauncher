@@ -282,7 +282,9 @@ link they're sent, and choose what to hear about: direct messages, friend reques
 Emails are batched: one every 15 minutes at most and 12 a day per player, each with a one-click unsubscribe link.
 Confirm and unsubscribe links show a button, so email scanners opening them can't act on them.
 
-The server sends mail through any SMTP account. Put it in `server/mail.json` (next to server.js, not committed):
+The quickest setup is `bash server/mail-setup.sh`: it asks for the email address and password, picks the
+mail server for Gmail, Yahoo, Zoho, iCloud and Outlook (or asks), saves the file and sends a test email.
+Otherwise the server sends mail through any SMTP account. Put it in `server/mail.json` (next to server.js, not committed):
 
 ```json
 { "smtp": "smtps://user:password@smtp.example.com:465", "from": "Panes <noreply@example.com>", "publicUrl": "https://infoforscholars.com" }
