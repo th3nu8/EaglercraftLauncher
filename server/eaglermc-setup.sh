@@ -89,10 +89,12 @@ curl -fsSL https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/boots
 curl -fsSL https://github.com/lax1dude/eaglerxserver/releases/latest/download/EaglerXServer.jar -o "$DIR/proxy/plugins/EaglerXServer.jar.new" && mv "$DIR/proxy/plugins/EaglerXServer.jar.new" "$DIR/proxy/plugins/EaglerXServer.jar"
 # PanesAuth: built against the BungeeCord and EaglerXServer jars just downloaded, plus the Panes ticket secret
 echo "Building PanesAuth..."
-B=$(mktemp -d)
-"$DIR/java21/bin/javac" --release 17 -nowarn -cp "$DIR/proxy/BungeeCord.jar:$DIR/proxy/plugins/EaglerXServer.jar" -d "$B" "$REPO"/server/eaglermc/panesauth/src/panes/mcauth/*.java
-cp "$REPO/server/eaglermc/panesauth/bungee.yml" "$B/"
-"$DIR/java21/bin/jar" cf "$DIR/proxy/plugins/PanesAuth.jar" -C "$B" .
+B=$(mktemp -d); mkdir -p "$B/stubs" "$B/out"
+# compile-only stand-ins for the BungeeCord API (not packaged; the real classes are used at runtime)
+"$DIR/java21/bin/javac" --release 17 -nowarn -d "$B/stubs" $(find "$REPO/server/eaglermc/panesauth/stubs" -name '*.java')
+"$DIR/java21/bin/javac" --release 17 -nowarn -cp "$B/stubs:$DIR/proxy/plugins/EaglerXServer.jar" -d "$B/out" "$REPO"/server/eaglermc/panesauth/src/panes/mcauth/*.java
+cp "$REPO/server/eaglermc/panesauth/bungee.yml" "$B/out/"
+"$DIR/java21/bin/jar" cf "$DIR/proxy/plugins/PanesAuth.jar" -C "$B/out" .
 rm -rf "$B"
 PANES_DATA=${PANES_DATA:-/opt/eaglercraft-saves/data}
 if [ ! -s "$PANES_DATA/mc-ticket.secret" ]; then
