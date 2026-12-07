@@ -40,9 +40,16 @@ Compile it yourself here: https://gitlab.com/lax1dude/eaglercraftx-1.8/
 
 // %%%%%%%%% launch options %%%%%%%%%%%%
 
+// The Panes Minecraft server is always in the Multiplayer list. Inside Panes it uses whichever Panes server
+// you're connected to (MIST_SERVER); opened on its own it uses infoforscholars.com.
+var panesMcServer = String(window.MIST_SERVER || "https://infoforscholars.com").replace(/\/+$/, "").replace(/^http/, "ws") + "/mc";
+
 window.eaglercraftXOpts = {
 	container: "game_frame",
 	worldsDB: "worlds",
+	servers: [
+		{ addr: panesMcServer, name: "Panes Minecraft" }
+	],
 	relays: [
 		{ addr: "wss://relay.eaglercraft.net/", comment: "Eaglercraft Shared World Relay", primary: true }
 	]

@@ -275,6 +275,18 @@ That friendship can't be removed and doesn't count towards friend achievements.
 Personalisation is saved to your account (`/api/prefs` on the Mist server), so it follows you to any
 computer. Guests' settings stay on that device.
 
+### Panes Minecraft (Eaglercraft 1.8.8 server)
+
+`sudo sh server/eaglermc-setup.sh` installs a 1.8.8 server for Eaglercraft players on the Panes server:
+Paper 1.8.8 (Java 8, 127.0.0.1:25566) behind BungeeCord + [EaglerXServer](https://github.com/lax1dude/eaglerxserver)
+(Java 21, 127.0.0.1:25577), with Java, the jars and configs in `/opt/eaglermc`, services `eaglermc-paper` and
+`eaglermc-proxy`, and the nginx route `wss://<domain>/mc` (real player IPs forwarded from Cloudflare or nginx).
+Nothing listens on a public port, so only Eaglercraft players can join (the proxy is in offline mode, which
+Eaglercraft needs). `versions/eaglercraft1-8.html` lists it in Multiplayer as "Panes Minecraft", using the
+Panes server you're connected to. Run console commands with `sudo mc <command>` (RCON on 127.0.0.1); re-run the
+script to update BungeeCord and EaglerXServer. Eaglercraft names aren't verified, so don't give operator to a
+player name unless you add a login plugin.
+
 ### With Ourselves (online social deduction)
 
 Mist's own multiplayer game: 4 to 12 players, crew vs. hidden Doubles, with tasks, vents, sabotage, meetings

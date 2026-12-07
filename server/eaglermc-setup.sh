@@ -1,0 +1,220 @@
+#!/bin/sh
+# Installs or updates the Panes Eaglercraft 1.8.8 server on the Mist server.
+#
+#   Eaglercraft players  ->  wss://<your domain>/mc  (nginx)
+#                        ->  BungeeCord + EaglerXServer on 127.0.0.1:25577   (Java 21, service eaglermc-proxy)
+#                        ->  Paper 1.8.8 on 127.0.0.1:25566                   (Java 8,  service eaglermc-paper)
+#
+# Nothing listens on a public port: players only get in through nginx, and Java Edition clients can't
+# connect (the proxy runs in offline mode, as Eaglercraft needs, so a public Java port would let anyone
+# pick any name).
+#
+# Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
+# Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
+# Options (environment): MC_RAM=2G (Paper memory)   ACCEPT_EULA=1 (skip the EULA question)
+set -e
+DIR=/opt/eaglermc
+MC_RAM=${MC_RAM:-2G}
+[ "$(id -u)" = 0 ] || { echo "Run as root: sudo sh $0"; exit 1; }
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+
+# --- the Minecraft EULA has to be accepted by whoever runs the server ---
+if [ ! -f "$DIR/paper/eula.txt" ] || ! grep -q "eula=true" "$DIR/paper/eula.txt"; then
+  if [ "$ACCEPT_EULA" != 1 ]; then
+    if [ -t 0 ]; then
+      printf "Running a Minecraft server means accepting the Minecraft EULA (https://aka.ms/MinecraftEULA).\nDo you accept it? [y/N] "
+      read ans; case "$ans" in y|Y|yes|YES) ;; *) echo "Not installed."; exit 1;; esac
+    else echo "Set ACCEPT_EULA=1 to accept the Minecraft EULA (https://aka.ms/MinecraftEULA)."; exit 1; fi
+  fi
+fi
+
+ARCH=$(uname -m); case "$ARCH" in x86_64|amd64) JARCH=x64;; aarch64|arm64) JARCH=aarch64;; *) echo "Unsupported CPU: $ARCH"; exit 1;; esac
+command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl; }
+id minecraft >/dev/null 2>&1 || useradd --system --home "$DIR" --shell /usr/sbin/nologin minecraft
+mkdir -p "$DIR/paper" "$DIR/proxy/plugins"
+
+# --- Java 8 for Paper 1.8.8, Java 21 for BungeeCord + EaglerXServer (Eclipse Temurin, kept inside /opt/eaglermc) ---
+getjava() {   # $1 = major version
+  [ -x "$DIR/java$1/bin/java" ] && return
+  echo "Downloading Java $1..."
+  curl -fsSL "https://api.adoptium.net/v3/binary/latest/$1/ga/linux/$JARCH/jre/hotspot/normal/eclipse" -o /tmp/eaglermc-java.tgz
+  rm -rf "$DIR/java$1" && mkdir -p "$DIR/java$1"
+  tar -xzf /tmp/eaglermc-java.tgz -C "$DIR/java$1" --strip-components=1 && rm -f /tmp/eaglermc-java.tgz
+}
+getjava 8
+getjava 21
+
+# --- Paper 1.8.8 (the last build is 445; the first start also downloads the vanilla jar from Mojang) ---
+if [ ! -f "$DIR/paper/paper.jar" ]; then
+  echo "Downloading Paper 1.8.8..."
+  URL=$(curl -fsSL https://fill.papermc.io/v3/projects/paper/versions/1.8.8/builds 2>/dev/null | \
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let b=JSON.parse(s);b=b.builds||b;b.sort((x,y)=>(y.id||0)-(x.id||0));console.log(b[0].downloads["server:default"].url)})' 2>/dev/null || true)
+  [ -n "$URL" ] || URL=https://api.papermc.io/v2/projects/paper/versions/1.8.8/builds/445/downloads/paper-1.8.8-445.jar
+  curl -fsSL "$URL" -o "$DIR/paper/paper.jar"
+fi
+echo "eula=true" > "$DIR/paper/eula.txt"
+RCON_PASS_FILE="$DIR/rcon.pass"
+[ -s "$RCON_PASS_FILE" ] || head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' > "$RCON_PASS_FILE"
+chmod 600 "$RCON_PASS_FILE"
+setprop() {   # set a server.properties value, keeping everything else
+  f="$DIR/paper/server.properties"; touch "$f"
+  if grep -q "^$1=" "$f"; then sed -i "s|^$1=.*|$1=$2|" "$f"; else echo "$1=$2" >> "$f"; fi
+}
+FIRST=0; [ -f "$DIR/paper/server.properties" ] || FIRST=1
+setprop server-ip 127.0.0.1
+setprop server-port 25566
+setprop online-mode false
+setprop enable-rcon true
+setprop rcon.port 25575
+setprop rcon.password "$(cat "$RCON_PASS_FILE")"
+if [ "$FIRST" = 1 ]; then   # defaults for a new server; change them later in /opt/eaglermc/paper/server.properties
+  setprop motd "Panes Minecraft"
+  setprop max-players 50
+  setprop view-distance 6
+  setprop difficulty 2
+  setprop spawn-protection 8
+fi
+# only accept players who come through BungeeCord (it forwards their real names and IPs)
+if [ ! -f "$DIR/paper/spigot.yml" ]; then printf "settings:\n  bungeecord: true\n" > "$DIR/paper/spigot.yml"
+else sed -i 's/^\(\s*bungeecord:\s*\)false/\1true/' "$DIR/paper/spigot.yml"; fi
+
+# --- BungeeCord + EaglerXServer ---
+echo "Downloading BungeeCord and EaglerXServer..."
+curl -fsSL https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar -o "$DIR/proxy/BungeeCord.jar.new" && mv "$DIR/proxy/BungeeCord.jar.new" "$DIR/proxy/BungeeCord.jar"
+curl -fsSL https://github.com/lax1dude/eaglerxserver/releases/latest/download/EaglerXServer.jar -o "$DIR/proxy/plugins/EaglerXServer.jar.new" && mv "$DIR/proxy/plugins/EaglerXServer.jar.new" "$DIR/proxy/plugins/EaglerXServer.jar"
+if [ ! -f "$DIR/proxy/config.yml" ]; then
+cat > "$DIR/proxy/config.yml" <<'YML'
+listeners:
+- host: 127.0.0.1:25577
+  query_port: 25577
+  motd: '&aPanes Minecraft'
+  max_players: 50
+  force_default_server: true
+  priorities:
+  - main
+  bind_local_address: true
+  tab_list: GLOBAL_PING
+  query_enabled: false
+  proxy_protocol: false
+  forced_hosts: {}
+  ping_passthrough: false
+  tab_size: 60
+servers:
+  main:
+    motd: '&aPanes Minecraft'
+    address: 127.0.0.1:25566
+    restricted: false
+online_mode: false
+ip_forward: true
+player_limit: -1
+prevent_proxy_connections: false
+connection_throttle: 4000
+connection_throttle_limit: 3
+timeout: 30000
+network_compression_threshold: 256
+log_commands: false
+log_pings: false
+permissions:
+  default:
+  - bungeecord.command.server
+  - bungeecord.command.list
+  admin:
+  - bungeecord.command.alert
+  - bungeecord.command.end
+  - bungeecord.command.ip
+  - bungeecord.command.reload
+groups: {}
+YML
+fi
+chown -R minecraft:minecraft "$DIR"
+
+# --- services ---
+cat > /etc/systemd/system/eaglermc-paper.service <<UNIT
+[Unit]
+Description=Panes Eaglercraft server: Paper 1.8.8
+After=network.target
+
+[Service]
+User=minecraft
+WorkingDirectory=$DIR/paper
+ExecStart=$DIR/java8/bin/java -Xms512M -Xmx$MC_RAM -jar paper.jar nogui
+ExecStop=/usr/local/bin/mc stop
+TimeoutStopSec=60
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/eaglermc-proxy.service <<UNIT
+[Unit]
+Description=Panes Eaglercraft server: BungeeCord + EaglerXServer
+After=network.target eaglermc-paper.service
+
+[Service]
+User=minecraft
+WorkingDirectory=$DIR/proxy
+ExecStart=$DIR/java21/bin/java -Xms128M -Xmx512M -jar BungeeCord.jar
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -m 755 "$REPO/server/eaglermc/mc.js" /usr/local/lib/eaglermc-rcon.js
+NODE=$(command -v node || echo /usr/bin/node)
+printf '#!/bin/sh\n# Run a Minecraft console command on the Panes Eaglercraft server, e.g.  sudo mc op Steve\nexec %s /usr/local/lib/eaglermc-rcon.js "$@"\n' "$NODE" > /usr/local/bin/mc
+chmod 755 /usr/local/bin/mc
+systemctl daemon-reload
+systemctl enable eaglermc-paper eaglermc-proxy >/dev/null 2>&1
+
+# --- EaglerXServer settings: it writes its config on first start, then we point it at our listener ---
+CONF="$DIR/proxy/plugins/EaglercraftXServer"
+if ! grep -Rqs "inject_address.*127.0.0.1:25577" "$CONF" 2>/dev/null; then
+  echo "Starting BungeeCord once so EaglerXServer writes its settings..."
+  systemctl restart eaglermc-proxy
+  i=0; while [ $i -lt 90 ] && ! grep -Rqs "inject_address" "$CONF" 2>/dev/null; do sleep 1; i=$((i+1)); done
+  sleep 3; systemctl stop eaglermc-proxy
+fi
+FILES=$(grep -Rls "inject_address\|forward_ip" "$CONF" 2>/dev/null || true)
+[ -n "$FILES" ] || { echo "EaglerXServer didn't write its settings to $CONF. Check: journalctl -u eaglermc-proxy -n 80"; exit 1; }
+for f in $FILES; do
+  sed -i -E \
+    -e "s/(inject_address[\"']?[[:space:]]*[:=][[:space:]]*)[\"']?[^\"'[:space:],]+[\"']?/\1\"127.0.0.1:25577\"/" \
+    -e "s/(forward_ip[\"']?[[:space:]]*[:=][[:space:]]*)false/\1true/" \
+    -e "s/An EaglercraftX server/Panes Minecraft/" "$f"
+done
+grep -Rqs "inject_address.*127.0.0.1:25577" "$CONF" || echo "WARNING: couldn't set inject_address in $CONF; set it to 127.0.0.1:25577 by hand."
+grep -RqsE "forward_ip[\"']?[[:space:]]*[:=][[:space:]]*true" "$CONF" || echo "WARNING: couldn't turn on forward_ip in $CONF; turn it on by hand (header X-Real-IP)."
+chown -R minecraft:minecraft "$DIR"
+
+# --- nginx: wss://<domain>/mc -> EaglerXServer, passing the player's real IP (Cloudflare's header when present) ---
+cat > /etc/nginx/conf.d/eaglermc-ip.conf <<'NGX'
+map $http_cf_connecting_ip $eaglermc_real_ip { "" $remote_addr; default $http_cf_connecting_ip; }
+NGX
+cat > /etc/nginx/snippets/eaglermc.conf <<'NGX'
+location = /mc {
+  proxy_pass http://127.0.0.1:25577;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $eaglermc_real_ip;
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 3600s;
+  proxy_buffering off;
+}
+NGX
+F=$(grep -Rl "3100" /etc/nginx/sites-enabled/ | head -1)
+grep -q "snippets/eaglermc.conf" "$F" || sed -i --follow-symlinks '0,/location \/ {/s//include snippets\/eaglermc.conf;\n    location \/ {/' "$F"
+nginx -t && systemctl reload nginx
+
+systemctl restart eaglermc-paper
+echo "Waiting for Paper to start (the first start downloads and patches the vanilla server, about a minute)..."
+i=0; while [ $i -lt 240 ] && ! journalctl -u eaglermc-paper --since "-5min" -o cat | grep -q 'Done ('; do sleep 2; i=$((i+2)); done
+systemctl restart eaglermc-proxy
+sleep 4
+systemctl is-active eaglermc-paper eaglermc-proxy
+echo
+echo "Done. Eaglercraft 1.8.8 players connect to:  wss://<your domain>/mc   (it's already in the Panes server list)"
+echo "Console commands:  sudo mc <command>   e.g.  sudo mc list   |  logs: journalctl -u eaglermc-paper -f"
