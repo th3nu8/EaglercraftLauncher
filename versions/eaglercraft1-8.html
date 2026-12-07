@@ -42,7 +42,10 @@ Compile it yourself here: https://gitlab.com/lax1dude/eaglercraftx-1.8/
 
 // The Panes Minecraft server is always in the Multiplayer list. Inside Panes it uses whichever Panes server
 // you're connected to (MIST_SERVER); opened on its own it uses infoforscholars.com.
-var panesMcServer = String(window.MIST_SERVER || "https://infoforscholars.com").replace(/\/+$/, "").replace(/^http/, "ws") + "/mc";
+// With a Panes join ticket (MIST_MC, signed by the Panes server) the server knows who you are; its address is
+// hidden in the server list so the ticket isn't on screen.
+var panesMcServer = String(window.MIST_SERVER || "https://infoforscholars.com").replace(/\/+$/, "").replace(/^http/, "ws") + "/mc"
+	+ (window.MIST_MC ? "?t=" + encodeURIComponent(String(window.MIST_MC)) : "");
 
 // In Panes you play under your Panes name: before the game starts, the saved Eaglercraft profile
 // (localStorage "_eaglercraftX.p", gzipped NBT) gets its "username" set to it. Skins and capes are kept.
@@ -100,7 +103,7 @@ window.eaglercraftXOpts = {
 	container: "game_frame",
 	worldsDB: "worlds",
 	servers: [
-		{ addr: panesMcServer, name: "Panes Minecraft" }
+		{ addr: panesMcServer, name: "Panes Minecraft", hideAddr: !!window.MIST_MC }
 	],
 	relays: [
 		{ addr: "wss://relay.eaglercraft.net/", comment: "Eaglercraft Shared World Relay", primary: true }

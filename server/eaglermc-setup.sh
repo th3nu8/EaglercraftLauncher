@@ -9,6 +9,11 @@
 # connect (the proxy runs in offline mode, as Eaglercraft needs, so a public Java port would let anyone
 # pick any name).
 #
+# Names are protected by PanesAuth (server/eaglermc/panesauth), a BungeeCord plugin built here: Panes gives the
+# Eaglercraft page a ticket signed with a secret shared with the Panes server (DATA_DIR/mc-ticket.secret), and
+# the plugin only lets a player in as the Panes account named in a valid ticket. Update and restart the Panes
+# server (server.js) before running this, so the secret exists.
+#
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
 # Options (environment): MC_RAM=2G (Paper memory)   ACCEPT_EULA=1 (skip the EULA question)
@@ -34,15 +39,15 @@ id minecraft >/dev/null 2>&1 || useradd --system --home "$DIR" --shell /usr/sbin
 mkdir -p "$DIR/paper" "$DIR/proxy/plugins"
 
 # --- Java 8 for Paper 1.8.8, Java 21 for BungeeCord + EaglerXServer (Eclipse Temurin, kept inside /opt/eaglermc) ---
-getjava() {   # $1 = major version
-  [ -x "$DIR/java$1/bin/java" ] && return
-  echo "Downloading Java $1..."
-  curl -fsSL "https://api.adoptium.net/v3/binary/latest/$1/ga/linux/$JARCH/jre/hotspot/normal/eclipse" -o /tmp/eaglermc-java.tgz
+getjava() {   # $1 = major version, $2 = jre or jdk (the JDK also compiles the PanesAuth plugin)
+  [ -x "$DIR/java$1/bin/java" ] && { [ "$2" != jdk ] || [ -x "$DIR/java$1/bin/javac" ]; } && return
+  echo "Downloading Java $1 ($2)..."
+  curl -fsSL "https://api.adoptium.net/v3/binary/latest/$1/ga/linux/$JARCH/$2/hotspot/normal/eclipse" -o /tmp/eaglermc-java.tgz
   rm -rf "$DIR/java$1" && mkdir -p "$DIR/java$1"
   tar -xzf /tmp/eaglermc-java.tgz -C "$DIR/java$1" --strip-components=1 && rm -f /tmp/eaglermc-java.tgz
 }
-getjava 8
-getjava 21
+getjava 8 jre
+getjava 21 jdk
 
 # --- Paper 1.8.8 (the last build is 445; the first start also downloads the vanilla jar from Mojang) ---
 if [ ! -f "$DIR/paper/paper.jar" ]; then
@@ -82,6 +87,23 @@ else sed -i 's/^\(\s*bungeecord:\s*\)false/\1true/' "$DIR/paper/spigot.yml"; fi
 echo "Downloading BungeeCord and EaglerXServer..."
 curl -fsSL https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar -o "$DIR/proxy/BungeeCord.jar.new" && mv "$DIR/proxy/BungeeCord.jar.new" "$DIR/proxy/BungeeCord.jar"
 curl -fsSL https://github.com/lax1dude/eaglerxserver/releases/latest/download/EaglerXServer.jar -o "$DIR/proxy/plugins/EaglerXServer.jar.new" && mv "$DIR/proxy/plugins/EaglerXServer.jar.new" "$DIR/proxy/plugins/EaglerXServer.jar"
+# PanesAuth: built against the BungeeCord and EaglerXServer jars just downloaded, plus the Panes ticket secret
+echo "Building PanesAuth..."
+B=$(mktemp -d)
+"$DIR/java21/bin/javac" --release 17 -nowarn -cp "$DIR/proxy/BungeeCord.jar:$DIR/proxy/plugins/EaglerXServer.jar" -d "$B" "$REPO"/server/eaglermc/panesauth/src/panes/mcauth/*.java
+cp "$REPO/server/eaglermc/panesauth/bungee.yml" "$B/"
+"$DIR/java21/bin/jar" cf "$DIR/proxy/plugins/PanesAuth.jar" -C "$B" .
+rm -rf "$B"
+PANES_DATA=${PANES_DATA:-/opt/eaglercraft-saves/data}
+if [ ! -s "$PANES_DATA/mc-ticket.secret" ]; then
+  echo "The Panes server hasn't made its ticket secret yet; restarting it..."
+  systemctl restart eaglercraft-saves 2>/dev/null || true; sleep 4
+fi
+[ -s "$PANES_DATA/mc-ticket.secret" ] || { echo "No $PANES_DATA/mc-ticket.secret. Update the Panes server first:  sudo cp server/server.js /opt/eaglercraft-saves/ && sudo systemctl restart eaglercraft-saves  (or set PANES_DATA)"; exit 1; }
+mkdir -p "$DIR/proxy/plugins/PanesAuth"
+cp "$PANES_DATA/mc-ticket.secret" "$DIR/proxy/plugins/PanesAuth/secret"
+chmod 600 "$DIR/proxy/plugins/PanesAuth/secret"
+
 if [ ! -f "$DIR/proxy/config.yml" ]; then
 cat > "$DIR/proxy/config.yml" <<'YML'
 listeners:
@@ -194,7 +216,12 @@ map $http_cf_connecting_ip $eaglermc_real_ip { "" $remote_addr; default $http_cf
 NGX
 cat > /etc/nginx/snippets/eaglermc.conf <<'NGX'
 location = /mc {
-  proxy_pass http://127.0.0.1:25577;
+  # the Panes ticket arrives as ?t=...; PanesAuth reads it from this header, and it stays out of the logs
+  set $panes_ticket $arg_t;
+  set $args "";
+  access_log off;
+  proxy_set_header Authorization "Panes $panes_ticket";
+  proxy_pass http://127.0.0.1:25577/;
   proxy_http_version 1.1;
   proxy_set_header Upgrade $http_upgrade;
   proxy_set_header Connection "upgrade";
@@ -216,5 +243,6 @@ systemctl restart eaglermc-proxy
 sleep 4
 systemctl is-active eaglermc-paper eaglermc-proxy
 echo
-echo "Done. Eaglercraft 1.8.8 players connect to:  wss://<your domain>/mc   (it's already in the Panes server list)"
+echo "Done. Eaglercraft 1.8.8 players join from Panes (Panes Minecraft is in their Multiplayer list), as their Panes name."
+journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3
 echo "Console commands:  sudo mc <command>   e.g.  sudo mc list   |  logs: journalctl -u eaglermc-paper -f"

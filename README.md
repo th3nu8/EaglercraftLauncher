@@ -286,8 +286,15 @@ Eaglercraft needs). `versions/eaglercraft1-8.html` lists it in Multiplayer as "P
 Panes server you're connected to. Run console commands with `sudo mc <command>` (RCON on 127.0.0.1); re-run the
 script to update BungeeCord and EaglerXServer. In Panes, the 1.8.8 client plays under your Panes name: before the game starts,
 `eaglercraft1-8.html` sets the username in its saved profile (`_eaglercraftX.p`, gzipped NBT) to `MIST_USER`
-(cut to Minecraft's 16-character limit), keeping skins and capes. The server doesn't check names, so someone
-opening Eaglercraft outside Panes can still type any name: don't give operator to a player name.
+(cut to Minecraft's 16-character limit), keeping skins and capes.
+
+Nobody can join as someone else: the PanesAuth BungeeCord plugin (`server/eaglermc/panesauth`, built by the
+setup script) checks a join ticket on every login. Panes fetches one from `/api/mc/ticket` before launching
+Eaglercraft (`name.expiry.HMAC-SHA256`, valid a day, signed with `DATA_DIR/mc-ticket.secret`, which the setup
+script copies to the plugin) and the page adds it to the server address (`/mc?t=…`, hidden in the server list).
+nginx moves it into the `Authorization` header and keeps it out of the logs. No ticket, a forged or expired one,
+or a username other than the ticket's Panes name, and the player is turned away. So players can only join
+from Panes while signed in.
 
 ### With Ourselves (online social deduction)
 

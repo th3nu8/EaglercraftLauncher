@@ -1,0 +1,6 @@
+name: PanesAuth
+main: panes.mcauth.PanesAuth
+version: 1.0.0
+author: Panes
+description: Only lets Eaglercraft players join as their own Panes account (checks signed Panes tickets).
+depends: [EaglercraftXServer]

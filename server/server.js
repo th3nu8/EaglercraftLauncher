@@ -2334,6 +2334,22 @@ async function serveEmailLink(req, res, p, url) {
   return html(200, verify ? mailPage('Confirm your email', 'Get Panes notifications at ' + mailEsc(rec.addr) + '?', btn) : mailPage('Unsubscribe from Panes emails?', 'Stop all Panes notification emails to ' + mailEsc(rec.addr) + '.', btn));
 }
 
+/* ---------------- Panes Minecraft tickets ----------------
+ * The secret is shared with the PanesAuth plugin on the Eaglercraft server (server/eaglermc-setup.sh copies
+ * it there). It's made on first start so the setup script can find it. */
+const MC_SECRET_FILE = path.join(DATA_DIR, 'mc-ticket.secret');
+let mcSecretCache = null;
+function mcSecret() {
+  if (mcSecretCache) return mcSecretCache;
+  try { mcSecretCache = fs.readFileSync(MC_SECRET_FILE, 'utf8').trim(); } catch (e) {}
+  if (!mcSecretCache) {
+    mcSecretCache = crypto.randomBytes(32).toString('hex');
+    try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(MC_SECRET_FILE, mcSecretCache + '\n', { mode: 0o640 }); } catch (e) { console.error('mc ticket secret: ' + e.message); }
+  }
+  return mcSecretCache;
+}
+mcSecret();
+
 /* ---------------- routes ---------------- */
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -2509,6 +2525,13 @@ async function handle(req, res) {
       await saveDb();
       return send(res, 200, Object.assign(mailView(user.id), { sent }));
     }
+  }
+
+  // Panes Minecraft join ticket: proves to the Eaglercraft server (its PanesAuth plugin) which Panes account
+  // is connecting, so nobody can join as someone else. "name.expiry.signature", valid for a day.
+  if (p === '/api/mc/ticket' && req.method === 'GET') {
+    const exp = Math.floor(Date.now() / 1000) + 86400, body = user.name + '.' + exp;
+    return send(res, 200, { ticket: body + '.' + crypto.createHmac('sha256', mcSecret()).update(body).digest('base64url'), name: user.name, exp });
   }
 
   // Desktop settings (wallpaper, colours, taskbar...) that follow the account

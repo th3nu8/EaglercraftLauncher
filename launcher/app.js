@@ -192,6 +192,8 @@
     }).then(function (html) {
       return (g.mistLeaderboards ? ptTokenReady() : Promise.resolve()).then(function () { return html; });
     }).then(function (html) {
+      return (g.mcTicket ? mcTicketReady() : Promise.resolve()).then(function () { return html; });
+    }).then(function (html) {
       showOverlay('Launching ' + v.name, '', false); setOverlay(null, null, false, 100);
       setTimeout(function () { hideOverlay(); renderAll(); startGame(html, v.name, g); }, 120);
     }).catch(function (e) {
@@ -259,6 +261,7 @@
     var srv = settings.server || defaultServer() || '';
     var mist = { MIST_SERVER: srv };
     if (g && g.mistLeaderboards) mist.MIST_PT = ptToken || '';
+    if (g && g.mcTicket && mcTicket) mist.MIST_MC = mcTicket;
     // Only Mist's own games (mistApi in versions.json) get the player's sign-in, for online play.
     if (g && g.mistApi && engine && engine.signedIn()) { mist.MIST_TOKEN = engine.token; mist.MIST_USER = engine.user; }
     else if (g && g.mistName && engine && engine.signedIn()) mist.MIST_USER = engine.user;   // just the name, e.g. to label the player's car
@@ -1434,6 +1437,15 @@
   }
   /* PolyTrack-only token for Mist leaderboards (fetched once per sign-in). */
   var ptToken = null, ptPromise = null;
+  // Panes Minecraft join ticket (signed by the Panes server): the Eaglercraft server only lets you in as
+  // your own Panes name. A fresh one is fetched for each launch; it lasts a day.
+  var mcTicket = null;
+  function mcTicketReady() {
+    mcTicket = null;
+    if (!engine || !engine.signedIn()) return Promise.resolve(null);
+    var t = engine.api('GET', '/api/mc/ticket').then(function (r) { mcTicket = r && r.ticket || null; return mcTicket; }, function () { return null; });
+    return Promise.race([t, new Promise(function (r) { setTimeout(function () { r(null); }, 5000); })]);
+  }
   function ptTokenReady() {
     if (!engine || !engine.signedIn()) return Promise.resolve(null);
     if (ptToken) return Promise.resolve(ptToken);
