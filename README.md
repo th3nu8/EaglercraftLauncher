@@ -284,8 +284,10 @@ Paper 1.8.8 (Java 8, 127.0.0.1:25566) behind BungeeCord + [EaglerXServer](https:
 Nothing listens on a public port, so only Eaglercraft players can join (the proxy is in offline mode, which
 Eaglercraft needs). `versions/eaglercraft1-8.html` lists it in Multiplayer as "Panes Minecraft", using the
 Panes server you're connected to. Run console commands with `sudo mc <command>` (RCON on 127.0.0.1); re-run the
-script to update BungeeCord and EaglerXServer. Eaglercraft names aren't verified, so don't give operator to a
-player name unless you add a login plugin.
+script to update BungeeCord and EaglerXServer. In Panes, the 1.8.8 client plays under your Panes name: before the game starts,
+`eaglercraft1-8.html` sets the username in its saved profile (`_eaglercraftX.p`, gzipped NBT) to `MIST_USER`
+(cut to Minecraft's 16-character limit), keeping skins and capes. The server doesn't check names, so someone
+opening Eaglercraft outside Panes can still type any name: don't give operator to a player name.
 
 ### With Ourselves (online social deduction)
 

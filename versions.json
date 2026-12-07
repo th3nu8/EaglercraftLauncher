@@ -10,6 +10,7 @@
     {
       "id": "eaglercraft",
       "name": "Eaglercraft",
+      "mistName": true,
       "developer": "lax1dude",
       "image": "minecraft.jpg",
       "tags": [
@@ -29,7 +30,8 @@
           "description": "EaglercraftX 1.8.8, the most complete build, with multiplayer and shared worlds.",
           "notes": [
             "The most complete build, with multiplayer and shared worlds.",
-            "Panes Minecraft, our own 1.8.8 server, is already in your Multiplayer list"
+            "Panes Minecraft, our own 1.8.8 server, is already in your Multiplayer list",
+            "You play under your Panes name when you're signed in"
           ]
         },
         {

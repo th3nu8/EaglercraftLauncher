@@ -44,6 +44,58 @@ Compile it yourself here: https://gitlab.com/lax1dude/eaglercraftx-1.8/
 // you're connected to (MIST_SERVER); opened on its own it uses infoforscholars.com.
 var panesMcServer = String(window.MIST_SERVER || "https://infoforscholars.com").replace(/\/+$/, "").replace(/^http/, "ws") + "/mc";
 
+// In Panes you play under your Panes name: before the game starts, the saved Eaglercraft profile
+// (localStorage "_eaglercraftX.p", gzipped NBT) gets its "username" set to it. Skins and capes are kept.
+// Changing the name in game lasts until the next launch. Never holds the game up for more than 3 seconds.
+window.panesBeforeMain = (function () {
+	var name = window.MIST_USER ? String(window.MIST_USER).replace(/[^A-Za-z0-9_]/g, "_").slice(0, 16) : "";
+	if (name.length < 3 || typeof CompressionStream === "undefined" || typeof DecompressionStream === "undefined" || !window.localStorage) return Promise.resolve();
+	var KEY = "_eaglercraftX.p";
+	function pipe(bytes, stream) { return new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer().then(function (a) { return new Uint8Array(a); }); }
+	function b64(bytes) { var s = ""; for (var i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(s); }
+	function unb64(str) { var s = atob(str), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+	// the top-level tags of an NBT compound, each as [name, raw bytes of the whole tag]
+	function topTags(u) {
+		var dv = new DataView(u.buffer, u.byteOffset, u.byteLength), pos = 0, out = [];
+		function skip(t) {
+			switch (t) {
+				case 1: pos += 1; break; case 2: pos += 2; break; case 3: case 5: pos += 4; break; case 4: case 6: pos += 8; break;
+				case 7: pos += 4 + dv.getInt32(pos); break;
+				case 8: pos += 2 + dv.getUint16(pos); break;
+				case 9: var lt = u[pos], n = dv.getInt32(pos + 1); pos += 5; for (var i = 0; i < n; i++) skip(lt); break;
+				case 10: for (;;) { var ct = u[pos++]; if (ct === 0) break; pos += 2 + dv.getUint16(pos); skip(ct); } break;
+				case 11: pos += 4 + 4 * dv.getInt32(pos); break;
+				case 12: pos += 4 + 8 * dv.getInt32(pos); break;
+				default: throw new Error("bad NBT");
+			}
+		}
+		if (u[pos++] !== 10) throw new Error("not a compound");
+		pos += 2 + dv.getUint16(pos);
+		for (;;) {
+			var start = pos, t = u[pos++]; if (t === 0 || t === undefined) break;
+			var nl = dv.getUint16(pos), nm = String.fromCharCode.apply(null, u.subarray(pos + 2, pos + 2 + nl)); pos += 2 + nl;
+			skip(t); out.push([nm, u.subarray(start, pos)]);
+		}
+		return out;
+	}
+	function strTag(key, val) {
+		var u = new Uint8Array(1 + 2 + key.length + 2 + val.length), i = 0;
+		u[i++] = 8; u[i++] = 0; u[i++] = key.length; for (var k = 0; k < key.length; k++) u[i++] = key.charCodeAt(k);
+		u[i++] = val.length >> 8; u[i++] = val.length & 255; for (var v = 0; v < val.length; v++) u[i++] = val.charCodeAt(v);
+		return u;
+	}
+	var stored = localStorage.getItem(KEY);
+	var work = (stored ? pipe(unb64(stored), new DecompressionStream("gzip")).then(topTags) : Promise.resolve([])).catch(function () { return []; }).then(function (tags) {
+		var keep = tags.filter(function (t) { return t[0] !== "username"; }).map(function (t) { return t[1]; });
+		keep.push(strTag("username", name));
+		var len = 3 + 1, i = 3; keep.forEach(function (t) { len += t.length; });
+		var out = new Uint8Array(len); out[0] = 10; out[1] = 0; out[2] = 0;
+		keep.forEach(function (t) { out.set(t, i); i += t.length; }); out[i] = 0;
+		return pipe(out, new CompressionStream("gzip"));
+	}).then(function (gz) { localStorage.setItem(KEY, b64(gz)); }).catch(function () {});
+	return Promise.race([work, new Promise(function (r) { setTimeout(r, 3000); })]);
+})();
+
 window.eaglercraftXOpts = {
 	container: "game_frame",
 	worldsDB: "worlds",
@@ -65703,7 +65755,7 @@ c.fyR});Object.defineProperty(c,"name",{get:c.ffx,set:c.fx9});Object.definePrope
 		launchCountdownProgressElement.style.width = "" + launchCounter + "%";
 		if(++launchCounter > 100 || launchSkipCountdown) {
 			clearInterval(launchInterval);
-			setTimeout(function() { document.body.removeChild(document.getElementById("launch_countdown_screen")); document.body.style.backgroundColor = "black"; main(); }, 50);
+			setTimeout(function() { document.body.removeChild(document.getElementById("launch_countdown_screen")); document.body.style.backgroundColor = "black"; (window.panesBeforeMain || Promise.resolve()).then(function() { main(); }); }, 50);
 		}
 	};
 
