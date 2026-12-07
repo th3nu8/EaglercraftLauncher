@@ -101,6 +101,13 @@
       var urls = {}; keys.forEach(function (k) { urls[k.url] = 1; });
       installed = {};
       GAMES.forEach(function (g) { g.versions.forEach(function (v) { if (urls[cacheKey(g, v)]) installed[cacheKey(g, v)] = true; }); });
+      // A version whose rev changed is downloaded again, so drop its older copy instead of keeping both.
+      var cur = {};
+      GAMES.forEach(function (g) { g.versions.forEach(function (v) { var u = new URL(cacheKey(g, v)); cur[u.pathname + '?' + u.searchParams.get('f')] = u.href; }); });
+      keys.forEach(function (k) {
+        try { var u = new URL(k.url), id = u.pathname + '?' + u.searchParams.get('f');
+          if (cur[id] && cur[id] !== u.href) cacheOpen().then(function (c) { c.delete(k); }); } catch (e) {}
+      });
     }).catch(function () {}).then(function () {
       if (!library) {
         library = GAMES.filter(function (g, i) { return i === 0 || anyInstalled(g); }).map(function (g) { return g.id; });

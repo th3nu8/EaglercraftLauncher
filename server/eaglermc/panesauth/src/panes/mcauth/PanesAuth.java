@@ -36,11 +36,17 @@ public class PanesAuth extends Plugin implements Listener {
 	@EventHandler
 	public void onLogin(EaglercraftLoginEvent event) {
 		IEaglerLoginConnection conn = event.getLoginConnection();
-		String name = Tickets.verify(ticketOf(conn), secret, System.currentTimeMillis() / 1000L);
+		String ticket = ticketOf(conn);
+		String name = Tickets.verify(ticket, secret, System.currentTimeMillis() / 1000L);
 		String asked = event.getProfileUsername();
 		if (name == null) {
-			event.setKickMessage("§cJoin Panes Minecraft from Panes while you're signed in.\n§7Open Eaglercraft 1.8.8 in Mist and pick Panes Minecraft in Multiplayer.");
-			getLogger().info("Refused " + asked + ": no valid Panes ticket");
+			if (ticket == null || ticket.isEmpty()) {
+				event.setKickMessage("§cJoin Panes Minecraft from Panes while you're signed in.\n§7Open Eaglercraft 1.8.8 in Mist and pick Panes Minecraft in Multiplayer.");
+				getLogger().info("Refused " + asked + ": no Panes ticket (path " + conn.getWebSocketPath() + ")");
+			} else {
+				event.setKickMessage("§cYour Panes sign-in for Minecraft has expired or doesn't match this server.\n§7Relaunch Eaglercraft 1.8.8 from Mist.");
+				getLogger().info("Refused " + asked + ": Panes ticket didn't check out" + (secret == null ? " (no secret loaded)" : ""));
+			}
 			return;
 		}
 		String mine = Tickets.minecraftName(name);
