@@ -1,0 +1,10 @@
+{
+  "name": "with-ourselves",
+  "version": "1.0.0",
+  "description": "With Ourselves - an online social deduction game for Panes",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test/rules-test.js && node test/round-test.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" },
+  "license": "MIT"
+}

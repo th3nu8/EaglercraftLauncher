@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>With Ourselves</title>
+<style>html,body{margin:0;height:100%;background:#0b0d16;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style></head>
+<body><script>
+(function () {
+  // With Ourselves runs on the Mist server (online rooms need its game server), at /withourselves/.
+  var base = (window.MIST_SERVER || 'https://infoforscholars.com').replace(/\/+$/, '');
+  var f = document.createElement('iframe');
+  // Signed in to Mist? Then you play under that name.
+  var name = window.MIST_USER ? String(window.MIST_USER) : '';
+  f.src = base + '/withourselves/' + (name ? '?name=' + encodeURIComponent(name) : '');
+  f.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
+  f.setAttribute('allowfullscreen', '');
+  document.body.appendChild(f);
+  f.onload = function () { try { f.focus(); } catch (e) {} };
+  document.addEventListener('click', function () { try { f.focus(); } catch (e) {} });
+})();
+</script></body></html>

@@ -3608,7 +3608,7 @@ async function serveImitator(req, res) {
   return fail(res, 404, 'Not found.');
 }
 
-const MIST_ONLY = /^\/(api|browse|assets|pt|getmist|getpanes|panes|panesrepo|overboost|imitator)(\/|$|\?)/;      // never handed to a game
+const MIST_ONLY = /^\/(api|browse|assets|pt|getmist|getpanes|panes|panesrepo|overboost|withourselves|imitator)(\/|$|\?)/;      // never handed to a game
 function pathAppFor(req) {
   const u = req.url || '';
   for (const a of PATH_APPS) {

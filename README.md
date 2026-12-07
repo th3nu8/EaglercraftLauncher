@@ -275,6 +275,13 @@ That friendship can't be removed and doesn't count towards friend achievements.
 Personalisation is saved to your account (`/api/prefs` on the Mist server), so it follows you to any
 computer. Guests' settings stay on that device.
 
+### With Ourselves (online social deduction)
+
+Mist's own multiplayer game: 4 to 12 players, crew vs. hidden Doubles, with tasks, vents, sabotage, meetings
+and voting, quick play or private rooms with codes, and bots to fill seats. The game server lives in
+`games/withourselves/` (see its README); install or update it on the Panes server with
+`sudo sh server/withourselves-setup.sh` (service on 127.0.0.1:3210, nginx route `/withourselves/`).
+
 ### Email notifications (opt-in)
 
 In **Settings › Notifications › Email notifications**, players can add an email address, confirm it from the

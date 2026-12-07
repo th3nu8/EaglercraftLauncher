@@ -99,6 +99,35 @@
       ]
     },
     {
+      "id": "with-ourselves",
+      "name": "With Ourselves",
+      "mistName": true,
+      "developer": "Th3Nu8",
+      "image": "with-ourselves.jpg",
+      "tags": [
+        "Multiplayer",
+        "Strategy",
+        "Casual"
+      ],
+      "description": "Someone on this station isn't who they say they are. 4 to 12 players: the crew finishes tasks around the station while hidden Doubles sneak through vents, sabotage the lights and the reactor, and take out the crew one by one. Find bodies, call meetings, talk it out and vote. Quick play, private rooms with codes, bots, and keyboard or touch controls.",
+      "versions": [
+        {
+          "id": "1.0",
+          "name": "With Ourselves 1.0",
+          "type": "release",
+          "file": "with-ourselves.html",
+          "notes": [
+            "Online rooms for 4 to 12 players: quick play or private rooms with a 4-letter code",
+            "Crew vs. Doubles: tasks, kills, vents, lights and reactor sabotage, bodies, meetings and voting",
+            "Line-of-sight vision, ghosts who keep helping, and host settings for every rule",
+            "Bots fill empty seats so you can always play",
+            "Plays under your Mist name when you are signed in to Mist",
+            "Keyboard, mouse and touch controls"
+          ]
+        }
+      ]
+    },
+    {
       "id": "counter-attack",
       "name": "Counter Attack",
       "developer": "Xash3D FWGS (engine)",
