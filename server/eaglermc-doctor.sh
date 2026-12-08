@@ -32,13 +32,16 @@ echo "$JAVA_FLAGS" | grep -q UseG1GC || echo "Paper is still on the old memory s
 echo; echo "== Paper ticks per second (20 is perfect) =="
 T=$(timeout 10 /usr/local/bin/mc tps 2>&1) && echo "$T" | sed 's/§.//g' || echo "couldn't ask Paper (is it running?)"
 
-echo; echo "== 'Can't keep up' warnings in Paper's log (server fell behind) =="
+echo; echo "== 'Can't keep up' warnings in Paper's logs, last ${H}h (server fell behind) =="
+# latest.log plus the logs Paper archived when it restarted in that time (each log file is one Paper run)
 LAG=0
-if [ -f "$LOG" ]; then
-  LAG=$(grep -c "Can't keep up" "$LOG")
-  grep "Can't keep up" "$LOG" | tail -8 | sed -E 's/Did the system time change, or is the server overloaded\? //'
-  echo "$LAG since Paper last started"
-else echo "no log at $LOG"; fi
+OLD=$(find "$DIR/paper/logs" -name '*.log.gz' -mmin -$((H * 60)) 2>/dev/null | sort)
+LINES=$( { for f in $OLD; do zcat "$f" 2>/dev/null | sed "s|^|$(basename "$f" .log.gz) |"; done; [ -f "$LOG" ] && sed 's|^|now |' "$LOG"; } | grep "Can't keep up")
+if [ -n "$LINES" ]; then
+  LAG=$(echo "$LINES" | wc -l)
+  echo "$LINES" | tail -8 | sed -E 's/Did the system time change, or is the server overloaded\? //'
+fi
+echo "$LAG warning(s)   (lines starting \"now\" are from the current run, the others from the archived log named)"
 
 echo; echo "== Freezes from Java memory cleanup (pauses of 0.3s or more, last ${H}h) =="
 GC_FILES=$(ls "$DIR"/paper/logs/gc.log* 2>/dev/null)
@@ -61,7 +64,8 @@ fi
 
 if systemctl list-unit-files cloudflared.service >/dev/null 2>&1; then
   echo; echo "== Cloudflare tunnel problems (last ${H}h) =="
-  CF=$(journalctl -u cloudflared --since "-${H}h" -o cat 2>/dev/null | grep -Ei "ERR|error|failed|retrying" )
+  # "context canceled" just means a visitor closed a page or a long poll was cut off by its own browser: not a tunnel fault
+  CF=$(journalctl -u cloudflared --since "-${H}h" -o cat 2>/dev/null | grep -Ei "ERR|error|failed|retrying" | grep -v "context canceled")
   [ -n "$CF" ] && { echo "$CF" | tail -5; CFN=$(echo "$CF" | wc -l); } || { echo "none"; CFN=0; }
 fi
 
@@ -71,7 +75,7 @@ FOUND=0
 [ "${SWAP_USED:-0}" -gt 300 ] && { echo "* ${SWAP_USED} MB of swap in use: the machine is short of memory, and anything swapped out stalls when it's needed. Lower MC_RAM or add memory."; FOUND=1; }
 [ "$(awk -v s="$STEAL" 'BEGIN {print (s > 10)}')" = 1 ] && { echo "* The host is taking ${STEAL}% of the CPU (other customers on the same machine). That's on the hosting side."; FOUND=1; }
 [ "${GC:-0}" -gt 0 ] && { echo "* Java memory cleanup froze the server for 0.3s or more $GC time(s) (up to ${GCMAX}s). If this keeps happening on the new settings, send me this output."; FOUND=1; }
-[ "$LAG" -gt 0 ] && [ "${GC:-0}" = 0 ] && { echo "* Paper fell behind $LAG times without memory-cleanup pauses: it's short of CPU, usually from generating new terrain as players explore. Pre-generating the world fixes that."; FOUND=1; }
+[ "$LAG" -gt 0 ] && [ "${GC:-0}" = 0 ] && { echo "* Paper fell behind $LAG time(s) without logged memory-cleanup pauses (no pause log before the new settings, so older warnings may still be cleanup). If it happens on the new settings: it's short of CPU, usually from generating new terrain as players explore. Pre-generating the world fixes that."; FOUND=1; }
 [ "${CFN:-0}" -gt 0 ] && { echo "* The Cloudflare tunnel logged $CFN problems; a tunnel hiccup freezes everyone at once even when the server is fine."; FOUND=1; }
 [ "$FOUND" = 0 ] && echo "* Nothing on the server side. If it froze within the last ${H}h, the stall was probably on the network path (Cloudflare or the players' connections)."
 exit 0
