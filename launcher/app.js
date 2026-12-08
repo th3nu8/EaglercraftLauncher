@@ -237,14 +237,25 @@
    * requests (images, XHR, fetch, scripts) with its state, so a stalled load shows up in a screenshot. */
   var DEBUG_SHIM = '<script>(function(){var box,list=[],pend={},n=0;' +
     /* Games like Eaglercraft clear the page when they start, so the panel puts itself back (also into a full-screen element). */
-    'function ui(){if(!document.body)return;if(!box){box=document.createElement("div");box.style.cssText="position:fixed;left:0;right:0;bottom:0;max-height:38%;overflow:auto;z-index:2147483647;background:rgba(0,0,0,.85);color:#9f9;font:11px/1.35 monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all";}var fe=document.fullscreenElement,host=fe&&!/^(CANVAS|VIDEO|IFRAME)$/.test(fe.tagName)?fe:document.body;if(box.parentNode!==host){host.appendChild(box);draw()}}' +
+    'function ui(){if(!document.body)return;if(!box){box=document.createElement("div");box.style.cssText="position:fixed;left:0;right:0;bottom:0;max-height:38%;overflow:hidden;pointer-events:none;z-index:2147483647;background:rgba(0,0,0,.85);color:#9f9;font:11px/1.35 monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all";}var fe=document.fullscreenElement,host=fe&&!/^(CANVAS|VIDEO|IFRAME)$/.test(fe.tagName)?fe:document.body;if(box.parentNode!==host){host.appendChild(box);draw()}}' +
     'var fz=[];function draw(){if(!box)return;var p=Object.keys(pend).map(function(k){return "⏳ WAITING "+pend[k]});box.textContent=["[Mist debug] "+navigator.userAgent.slice(0,80)].concat(fz.slice(-6),p,list.slice(-40)).join("\\n")}' +
     /* Freezes: any gap of 0.4s+ between frames while the page is visible, with what Panes was doing then and the
      * page memory before and after (a big drop means the browser stopped to clean up memory). Pinned at the top. */
+    /* The game itself stopping while the page keeps going (it's waiting on something): seen as WebGL clear() calls,
+     * which games make every frame, pausing. Lists the game's unfinished IndexedDB requests and file loads then. */
+    'var gd=0,st=null,io={},ion=0;' +
+    'try{[window.WebGLRenderingContext,window.WebGL2RenderingContext].forEach(function(C){if(!C)return;var P=C.prototype,o=P.clear;P.clear=function(){gd=performance.now();return o.apply(this,arguments)}})}catch(e){}' +
+    'function track2(r,what){var id=++ion;io[id]=[what,performance.now()];var d=function(){delete io[id]};r.addEventListener("success",d);r.addEventListener("error",d);return r}' +
+    'try{var OS=IDBObjectStore.prototype;["get","getAll","getAllKeys","put","add","delete","clear","count"].forEach(function(k){var o=OS[k];if(o)OS[k]=function(){return track2(o.apply(this,arguments),"IndexedDB "+k+" "+this.name)}})}catch(e){}' +
+    'try{var IO=IDBFactory.prototype.open;IDBFactory.prototype.open=function(n){var r=track2(IO.apply(this,arguments),"IndexedDB open "+n);r.addEventListener("blocked",function(){log("⛔ IndexedDB "+n+" blocked by another open copy")});return r}}catch(e){}' +
+    'function waits(){var now=performance.now(),w=[],a="";for(var k in io)w.push(io[k][0]+" ("+((now-io[k][1])/1000).toFixed(1)+"s)");for(var k2 in pend)w.push(pend[k2]);try{a=parent.__panesBusy||""}catch(e){}' +
+    'return (w.length?"game waiting on: "+w.slice(0,4).join(", "):"game not waiting on files or saves")+(a?" · Panes was "+a:" · Panes idle")}' +
     'var lf=performance.now(),mem=function(){var m=performance.memory;return m?Math.round(m.usedJSHeapSize/1048576):null},hb=mem();' +
     'document.addEventListener("visibilitychange",function(){lf=performance.now()});' +
     '(function f(){var t=performance.now(),g=t-lf;if(g>400&&document.visibilityState==="visible"){var h=mem(),a="";try{a=parent.__panesBusy||""}catch(e){}' +
     'fz.push("🧊 FROZE "+(g/1000).toFixed(1)+"s at "+new Date().toLocaleTimeString()+(a?" · Panes was "+a:" · Panes idle")+(h!=null&&hb!=null?" · page memory "+hb+"→"+h+" MB":""));ui();draw()}' +
+    'if(gd&&document.hasFocus()){var s=t-gd;if(!st&&s>400)st={t0:gd,at:new Date().toLocaleTimeString(),why:waits()};' +
+    'else if(st&&s<200){fz.push("🧊 GAME STOPPED "+((t-st.t0)/1000).toFixed(1)+"s at "+st.at+" (page kept running) · "+st.why);st=null;ui();draw()}}' +
     'hb=mem();lf=t;if(box)ui();requestAnimationFrame(f)})();' +
     'function log(t){list.push(t);ui();draw()}' +
     'function short(u){u=String(u||"");return u.length>90?u.slice(0,60)+"…"+u.slice(-25):u}' +
