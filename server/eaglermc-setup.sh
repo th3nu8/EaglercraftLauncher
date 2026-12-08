@@ -16,9 +16,11 @@
 #
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
-# Options (environment): MC_RAM=2G (Paper memory)   ACCEPT_EULA=1 (skip the EULA question)
+# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept)   ACCEPT_EULA=1 (skip the EULA question)
 set -e
 DIR=/opt/eaglermc
+# keep the memory chosen on an earlier run unless MC_RAM is given
+[ -n "$MC_RAM" ] || MC_RAM=$(sed -n 's/.*-Xmx\([0-9]*[MG]\).*/\1/p' /etc/systemd/system/eaglermc-paper.service 2>/dev/null | head -1)
 MC_RAM=${MC_RAM:-2G}
 [ "$(id -u)" = 0 ] || { echo "Run as root: sudo sh $0"; exit 1; }
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -153,6 +155,20 @@ fi
 chown -R minecraft:minecraft "$DIR"
 
 # --- services ---
+# Java 8's default garbage collector stops the whole server for a second or more now and then, which freezes
+# every player at once. These are the usual G1 settings for Minecraft servers (Aikar's flags), which keep
+# pauses short. Every pause is logged to paper/logs/gc.log*, which server/eaglermc-doctor.sh reads.
+mkdir -p "$DIR/paper/logs"
+PAPER_JVM="-Xms$MC_RAM -Xmx$MC_RAM -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+-XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 \
+-XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+-XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 \
+-XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
+-Xloggc:logs/gc.log -XX:+PrintGCDetails -XX:+PrintGCDateStamps -XX:+PrintGCApplicationStoppedTime \
+-XX:+UseGCLogFileRotation -XX:NumberOfGCLogFiles=5 -XX:GCLogFileSize=10M"
+MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+RAM_MB=$(echo "$MC_RAM" | awk '/G$/ {print int($0)*1024; next} {print int($0)}')
+[ "$MEM_MB" -gt $((RAM_MB + 1536)) ] || echo "WARNING: this machine has ${MEM_MB} MB of memory and Paper gets $MC_RAM plus the proxy and your other services. If it runs short the server will stall; try MC_RAM=1G."
 cat > /etc/systemd/system/eaglermc-paper.service <<UNIT
 [Unit]
 Description=Panes Eaglercraft server: Paper 1.8.8
@@ -161,7 +177,7 @@ After=network.target
 [Service]
 User=minecraft
 WorkingDirectory=$DIR/paper
-ExecStart=$DIR/java8/bin/java -Xms512M -Xmx$MC_RAM -jar paper.jar nogui
+ExecStart=$DIR/java8/bin/java $PAPER_JVM -jar paper.jar nogui
 ExecStop=/usr/local/bin/mc stop
 TimeoutStopSec=60
 Restart=always
@@ -247,4 +263,5 @@ systemctl is-active eaglermc-paper eaglermc-proxy
 echo
 echo "Done. Eaglercraft 1.8.8 players join from Panes (Panes Minecraft is in their Multiplayer list), as their Panes name."
 journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3
+echo "Lag or freezes?  sudo sh server/eaglermc-doctor.sh"
 echo "Console commands:  sudo mc <command>   e.g.  sudo mc list   |  logs: journalctl -u eaglermc-paper -f"
