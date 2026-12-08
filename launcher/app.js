@@ -236,7 +236,8 @@
   /* Optional on-screen debug log for games (Settings > Debug games). Lists errors and each file the game
    * requests (images, XHR, fetch, scripts) with its state, so a stalled load shows up in a screenshot. */
   var DEBUG_SHIM = '<script>(function(){var box,list=[],pend={},n=0;' +
-    'function ui(){if(box||!document.body)return;box=document.createElement("div");box.style.cssText="position:fixed;left:0;right:0;bottom:0;max-height:38%;overflow:auto;z-index:2147483647;background:rgba(0,0,0,.85);color:#9f9;font:11px/1.35 monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all";document.body.appendChild(box);draw()}' +
+    /* Games like Eaglercraft clear the page when they start, so the panel puts itself back (also into a full-screen element). */
+    'function ui(){if(!document.body)return;if(!box){box=document.createElement("div");box.style.cssText="position:fixed;left:0;right:0;bottom:0;max-height:38%;overflow:auto;z-index:2147483647;background:rgba(0,0,0,.85);color:#9f9;font:11px/1.35 monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all";}var fe=document.fullscreenElement,host=fe&&!/^(CANVAS|VIDEO|IFRAME)$/.test(fe.tagName)?fe:document.body;if(box.parentNode!==host){host.appendChild(box);draw()}}' +
     'var fz=[];function draw(){if(!box)return;var p=Object.keys(pend).map(function(k){return "⏳ WAITING "+pend[k]});box.textContent=["[Mist debug] "+navigator.userAgent.slice(0,80)].concat(fz.slice(-6),p,list.slice(-40)).join("\\n")}' +
     /* Freezes: any gap of 0.4s+ between frames while the page is visible, with what Panes was doing then and the
      * page memory before and after (a big drop means the browser stopped to clean up memory). Pinned at the top. */
@@ -244,7 +245,7 @@
     'document.addEventListener("visibilitychange",function(){lf=performance.now()});' +
     '(function f(){var t=performance.now(),g=t-lf;if(g>400&&document.visibilityState==="visible"){var h=mem(),a="";try{a=parent.__panesBusy||""}catch(e){}' +
     'fz.push("🧊 FROZE "+(g/1000).toFixed(1)+"s at "+new Date().toLocaleTimeString()+(a?" · Panes was "+a:" · Panes idle")+(h!=null&&hb!=null?" · page memory "+hb+"→"+h+" MB":""));ui();draw()}' +
-    'hb=mem();lf=t;requestAnimationFrame(f)})();' +
+    'hb=mem();lf=t;if(box)ui();requestAnimationFrame(f)})();' +
     'function log(t){list.push(t);ui();draw()}' +
     'function short(u){u=String(u||"");return u.length>90?u.slice(0,60)+"…"+u.slice(-25):u}' +
     'function track(kind,u){var id=++n;pend[id]=kind+" "+short(u);draw();return function(ok,info){delete pend[id];log((ok?"✔ ":"✖ ")+kind+" "+short(u)+(info?" ("+info+")":""))}}' +
