@@ -559,8 +559,9 @@ window.MistHooks = (function () {
       var state = {}, last = '', stopped = false, timer = null;
       function tick() {
         if (stopped) return;
-        var r; try { r = h.poll(win, state); } catch (e) { r = null; }
+        var r; window.__panesBusy = 'reading game progress'; try { r = h.poll(win, state); } catch (e) { r = null; }
         Promise.resolve(r).then(function (stats) {
+          if (window.__panesBusy === 'reading game progress') window.__panesBusy = '';
           if (stats && !stopped) {
             var merged = Object.assign(state.sent || {}, stats);   // keep previously seen per-session values (FNAF nights)
             state.sent = merged;

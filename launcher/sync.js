@@ -141,23 +141,53 @@ window.EaglerSync = (function () {
     });
   }
   function normKeyPath(kp) { return kp && typeof kp === 'object' ? Array.from(kp) : kp; }
-  function dumpDb(name) {
+  /* Backups taken while a game runs read each store a little at a time, each piece in its own short
+   * transaction with a pause after it. One long read of every world blocks the page, and while it's open the
+   * game can't read or write its own saves, so Eaglercraft froze until the backup finished. */
+  var GENTLE_BATCH = 64, GENTLE_PAUSE = 30;
+  function readStoreGentle(db, sn) {
+    var keys = [], values = [];
+    function next(after) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction([sn], 'readonly'), os = tx.objectStore(sn);
+        var range = after === undefined ? null : IDBKeyRange.lowerBound(after, true);
+        var kr = os.getAllKeys(range, GENTLE_BATCH), vr = os.getAll(range, GENTLE_BATCH);
+        tx.oncomplete = function () { res([kr.result, vr.result]); };
+        tx.onerror = tx.onabort = function () { rej(tx.error || new Error('Backup read failed.')); };
+      }).then(function (r) {
+        for (var i = 0; i < r[0].length; i++) { keys.push(r[0][i]); values.push(r[1][i]); }
+        if (r[0].length < GENTLE_BATCH) return [keys, values];
+        var last = r[0][r[0].length - 1];
+        return new Promise(function (ok) { setTimeout(ok, GENTLE_PAUSE); }).then(function () { return next(last); });
+      });
+    }
+    return next(undefined);
+  }
+  function dumpDb(name, gentle) {
     return openExisting(name).then(function (db) {
       if (!db) return null;
       var names = Array.from(db.objectStoreNames);
       if (!names.length) { var v0 = db.version; db.close(); return { name: name, version: v0, stores: [] }; }
       var tx = db.transaction(names, 'readonly');
-      return Promise.all(names.map(function (sn) {
+      var infos = names.map(function (sn) {
         var os = tx.objectStore(sn);
-        var info = {
+        return {
           name: sn, keyPath: normKeyPath(os.keyPath), autoIncrement: os.autoIncrement,
           indexes: Array.from(os.indexNames).map(function (iname) {
             var ix = os.index(iname);
             return { name: iname, keyPath: normKeyPath(ix.keyPath), unique: ix.unique, multiEntry: ix.multiEntry };
           })
         };
-        return Promise.all([req(os.getAllKeys()), req(os.getAll())]).then(function (r) { info.keys = r[0]; info.values = r[1]; return info; });
-      })).then(function (stores) {
+      });
+      var read = gentle
+        ? infos.reduce(function (p, info) {
+            return p.then(function (acc) { return readStoreGentle(db, info.name).then(function (r) { info.keys = r[0]; info.values = r[1]; acc.push(info); return acc; }); });
+          }, Promise.resolve([]))
+        : Promise.all(infos.map(function (info) {
+            var os = tx.objectStore(info.name);
+            return Promise.all([req(os.getAllKeys()), req(os.getAll())]).then(function (r) { info.keys = r[0]; info.values = r[1]; return info; });
+          }));
+      return read.then(function (stores) {
         var ver = db.version; db.close();
         return Promise.all(stores.map(function (s) {
           return Promise.all(s.values.map(function (v) { return hasBlob(v) ? resolveBlobs(v) : v; })).then(function (vals) { s.values = vals; return s; });
@@ -238,10 +268,10 @@ window.EaglerSync = (function () {
     catch (e) { storageCheck = true; }
     return storageCheck;
   }
-  function snapshot(known) {
+  function snapshot(known, gentle) {
     return listDbNames(known).then(function (names) {
       return names.reduce(function (p, n) {
-        return p.then(function (acc) { return dumpDb(n).then(function (d) { if (d) acc.push(d); return acc; }); });
+        return p.then(function (acc) { return dumpDb(n, gentle).then(function (d) { if (d) acc.push(d); return acc; }); });
       }, Promise.resolve([]));
     }).then(function (dbs) {
       var ls = {}, keys = [];
@@ -404,7 +434,7 @@ window.EaglerSync = (function () {
       this.setStatus('syncing', opts.allowPull === false ? 'Backing up…' : 'Syncing…');
       var meta, snap;
       return this.api('GET', '/api/me').then(function (d) {
-        meta = d.save; return snapshot(self.known);
+        meta = d.save; return snapshot(self.known, opts.allowPull === false);   // a game is running: read gently
       }).then(function (s) {
         snap = s;
         var base = self.getBase(), remoteRev = meta ? meta.rev : 0;

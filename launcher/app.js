@@ -237,7 +237,14 @@
    * requests (images, XHR, fetch, scripts) with its state, so a stalled load shows up in a screenshot. */
   var DEBUG_SHIM = '<script>(function(){var box,list=[],pend={},n=0;' +
     'function ui(){if(box||!document.body)return;box=document.createElement("div");box.style.cssText="position:fixed;left:0;right:0;bottom:0;max-height:38%;overflow:auto;z-index:2147483647;background:rgba(0,0,0,.85);color:#9f9;font:11px/1.35 monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all";document.body.appendChild(box);draw()}' +
-    'function draw(){if(!box)return;var p=Object.keys(pend).map(function(k){return "⏳ WAITING "+pend[k]});box.textContent=["[Mist debug] "+navigator.userAgent.slice(0,80)].concat(p,list.slice(-40)).join("\\n")}' +
+    'var fz=[];function draw(){if(!box)return;var p=Object.keys(pend).map(function(k){return "⏳ WAITING "+pend[k]});box.textContent=["[Mist debug] "+navigator.userAgent.slice(0,80)].concat(fz.slice(-6),p,list.slice(-40)).join("\\n")}' +
+    /* Freezes: any gap of 0.4s+ between frames while the page is visible, with what Panes was doing then and the
+     * page memory before and after (a big drop means the browser stopped to clean up memory). Pinned at the top. */
+    'var lf=performance.now(),mem=function(){var m=performance.memory;return m?Math.round(m.usedJSHeapSize/1048576):null},hb=mem();' +
+    'document.addEventListener("visibilitychange",function(){lf=performance.now()});' +
+    '(function f(){var t=performance.now(),g=t-lf;if(g>400&&document.visibilityState==="visible"){var h=mem(),a="";try{a=parent.__panesBusy||""}catch(e){}' +
+    'fz.push("🧊 FROZE "+(g/1000).toFixed(1)+"s at "+new Date().toLocaleTimeString()+(a?" · Panes was "+a:" · Panes idle")+(h!=null&&hb!=null?" · page memory "+hb+"→"+h+" MB":""));ui();draw()}' +
+    'hb=mem();lf=t;requestAnimationFrame(f)})();' +
     'function log(t){list.push(t);ui();draw()}' +
     'function short(u){u=String(u||"");return u.length>90?u.slice(0,60)+"…"+u.slice(-25):u}' +
     'function track(kind,u){var id=++n;pend[id]=kind+" "+short(u);draw();return function(ok,info){delete pend[id];log((ok?"✔ ":"✖ ")+kind+" "+short(u)+(info?" ("+info+")":""))}}' +
@@ -1182,7 +1189,9 @@
       if (r.action === 'conflict') { hideOverlay(); return askConflict(r.remote); }
     }, function (e) { toast('Cloud saves unavailable (' + e.message + '). Playing with this site’s saves.'); });
   }
-  function backupNow() { if (engine && engine.signedIn() && gameFrame) engine.sync({ allowPull: false }).catch(function () {}); }
+  // __panesBusy names background work that might stall a running game; the debug panel shows it next to any freeze
+  function busy(what, p) { window.__panesBusy = what; return Promise.resolve(p).then(function (r) { if (window.__panesBusy === what) window.__panesBusy = ''; return r; }, function (e) { if (window.__panesBusy === what) window.__panesBusy = ''; throw e; }); }
+  function backupNow() { if (engine && engine.signedIn() && gameFrame) busy('backing up saves', engine.sync({ allowPull: false })).catch(function () {}); }
   function startAutosave() { stopAutosave(); if (engine && engine.signedIn()) autosaveTimer = setInterval(backupNow, 3 * 60 * 1000); }
   function stopAutosave() { if (autosaveTimer) { clearInterval(autosaveTimer); autosaveTimer = null; } }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && (!runningGame || runningGame.cloudSaves)) backupNow(); });
