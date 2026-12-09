@@ -2350,6 +2350,45 @@ function mcSecret() {
 }
 mcSecret();
 
+/* Panes Minecraft achievements: Paper (same machine) keeps each player's 1.8 stats in <world>/stats/<uuid>.json
+ * and its usercache.json maps names to those UUIDs. Every 30s, stats files that changed are read and their
+ * achievements counted toward the player's Eaglercraft achievements in Mist, the same as single-player ones.
+ * Paper writes the files when it autosaves (every 5 minutes) and when a player leaves. */
+const MC_PAPER_DIR = process.env.MC_PAPER_DIR || '/opt/eaglermc/paper';
+const mcStatsSeen = {};
+let mcStatsWarned = false;
+function sweepMcStats() {
+  let cache, world = 'world';
+  try { cache = JSON.parse(fs.readFileSync(path.join(MC_PAPER_DIR, 'usercache.json'), 'utf8')); } catch (e) {
+    if (e.code === 'EACCES' && !mcStatsWarned) { mcStatsWarned = true; console.error('Panes Minecraft achievements: can\'t read ' + MC_PAPER_DIR + ' (' + e.message + ')'); }
+    return;
+  }
+  try { const m = /^level-name=(.+)$/m.exec(fs.readFileSync(path.join(MC_PAPER_DIR, 'server.properties'), 'utf8')); if (m && m[1].trim()) world = m[1].trim(); } catch (e) {}
+  if (!Array.isArray(cache) || !HOOK_ACH.Eaglercraft) return;
+  const uuidOf = new Map(cache.map(e => [String(e.name || '').toLowerCase(), String(e.uuid || '')]));
+  const allowed = new Set(HOOK_ACH.Eaglercraft.map(a => a.stat));
+  // Minecraft names are Panes names cut to 16 characters (as PanesAuth does); skip any two users that would share one
+  const mcName = n => String(n).slice(0, 16).toLowerCase(), taken = {};
+  for (const u of Object.values(db.users)) taken[mcName(u.name)] = (taken[mcName(u.name)] || 0) + 1;
+  for (const u of Object.values(db.users)) {
+    const key = mcName(u.name), uuid = uuidOf.get(key);
+    if (!uuid || taken[key] > 1 || !/^[0-9a-f-]{32,36}$/i.test(uuid)) continue;
+    const f = path.join(MC_PAPER_DIR, world, 'stats', uuid + '.json');
+    let mt; try { mt = fs.statSync(f).mtimeMs; } catch (e) { continue; }
+    if (mcStatsSeen[f] === mt) continue;
+    mcStatsSeen[f] = mt;
+    let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { continue; }
+    const all = db.gstats[u.id] || (db.gstats[u.id] = {}), st = all.Eaglercraft || (all.Eaglercraft = {});
+    let changed = false;
+    for (const [k, v] of Object.entries(j)) {
+      const m = /^achievement\.(.+)$/.exec(k);
+      if (m && allowed.has(m[1]) && Number(v) > 0 && !(st[m[1]] >= 1)) { st[m[1]] = 1; changed = true; }
+    }
+    if (changed) { saveDbSoon(); checkHookAch(u.id, 'Eaglercraft'); }
+  }
+}
+if (fs.existsSync(MC_PAPER_DIR)) { setTimeout(sweepMcStats, 5000); setInterval(sweepMcStats, 30e3); }
+
 /* ---------------- routes ---------------- */
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');

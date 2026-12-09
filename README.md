@@ -309,6 +309,11 @@ break, build, open chests, or hurt animals in a claim. Everyone gets 9 chunks' w
 script sets GriefPrevention's starting amount and, once per amount, sets players who already joined to it too.
 Players also earn more with play time; admins can give more with `/adjustbonusclaimblocks <name> <amount>`. Settings: `paper/plugins/GriefPreventionData/config.yml`.
 
+Achievements earned on Panes Minecraft count in Mist like single-player ones. Single-player stats are read from the
+browser's saves; for the server, the Panes server reads Paper's `world/stats/<uuid>.json` (matched by name through
+`usercache.json`) every 30 seconds and unlocks the matching Eaglercraft achievements. Paper writes those files when
+it autosaves (every 5 minutes) and when a player leaves. Set `MC_PAPER_DIR` if Paper isn't in `/opt/eaglermc/paper`.
+
 ### With Ourselves (online social deduction)
 
 Mist's own multiplayer game: 4 to 12 players, crew vs. hidden Doubles, with tasks, vents, sabotage, meetings
