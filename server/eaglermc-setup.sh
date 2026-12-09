@@ -85,6 +85,19 @@ fi
 if [ ! -f "$DIR/paper/spigot.yml" ]; then printf "settings:\n  bungeecord: true\n" > "$DIR/paper/spigot.yml"
 else sed -i 's/^\(\s*bungeecord:\s*\)false/\1true/' "$DIR/paper/spigot.yml"; fi
 
+# --- land claims: GriefPrevention3D (claim land with a golden shovel, /trust friends) ---
+# A 1.8.8-capable fork of GriefPrevention. Its Bukkit classes are built for Java 8, which Paper runs on.
+# Pinned to a version that was checked, with its checksum, since new builds come out every few days.
+GP_VER=19.2.8
+GP_SHA=80728f32f98cec75690d1d407d176bdf6ebc01567fbc95fe0e72586d7d17722c
+mkdir -p "$DIR/paper/plugins"
+if [ "$(sha256sum "$DIR/paper/plugins/GriefPrevention3D.jar" 2>/dev/null | cut -d' ' -f1)" != "$GP_SHA" ]; then
+  echo "Downloading GriefPrevention3D $GP_VER (land claims)..."
+  curl -fsSL "https://github.com/castledking/GriefPrevention3D/releases/download/v$GP_VER/GriefPrevention3D.jar" -o /tmp/eaglermc-gp.jar
+  [ "$(sha256sum /tmp/eaglermc-gp.jar | cut -d' ' -f1)" = "$GP_SHA" ] || { echo "The GriefPrevention3D download wasn't the expected file. Stopping."; exit 1; }
+  mv /tmp/eaglermc-gp.jar "$DIR/paper/plugins/GriefPrevention3D.jar"
+fi
+
 # --- BungeeCord + EaglerXServer ---
 echo "Downloading BungeeCord and EaglerXServer..."
 curl -fsSL https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar -o "$DIR/proxy/BungeeCord.jar.new" && mv "$DIR/proxy/BungeeCord.jar.new" "$DIR/proxy/BungeeCord.jar"
@@ -263,5 +276,6 @@ systemctl is-active eaglermc-paper eaglermc-proxy
 echo
 echo "Done. Eaglercraft 1.8.8 players join from Panes (Panes Minecraft is in their Multiplayer list), as their Panes name."
 journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3
+journalctl -u eaglermc-paper --since "-6min" -o cat | grep -iE "Enabling GriefPrevention|GriefPrevention.*(error|exception)" | tail -3
 echo "Lag or freezes?  sudo sh server/eaglermc-doctor.sh"
 echo "Console commands:  sudo mc <command>   e.g.  sudo mc list   |  logs: journalctl -u eaglermc-paper -f"

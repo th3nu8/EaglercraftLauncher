@@ -299,6 +299,15 @@ nginx moves it into the `Authorization` header and keeps it out of the logs. No 
 or a username other than the ticket's Panes name, and the player is turned away. So players can only join
 from Panes while signed in.
 
+Land claims come from [GriefPrevention3D](https://github.com/castledking/GriefPrevention3D) (a 1.8.8-capable
+GriefPrevention fork; the setup script downloads a pinned, checksum-checked version into `paper/plugins`). Players
+claim land by right-clicking two opposite corners with a golden shovel (placing your first chest also claims the
+area around it), check land with a stick, and add friends with `/trust <name>` (build), `/containertrust`,
+`/accesstrust` or `/permissiontrust` (lets them trust others too). Run `/trust` while standing outside your claims
+to trust someone in all of them. `/trustlist`, `/untrust <name>`, `/abandonclaim`, `/claimslist`. Nobody else can
+break, build, open chests, or hurt animals in a claim. Claim blocks start at 100 and grow with play time; admins can
+give more with `/adjustbonusclaimblocks <name> <amount>`. Settings: `paper/plugins/GriefPreventionData/config.yml`.
+
 ### With Ourselves (online social deduction)
 
 Mist's own multiplayer game: 4 to 12 players, crew vs. hidden Doubles, with tasks, vents, sabotage, meetings
