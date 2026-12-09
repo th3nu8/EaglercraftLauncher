@@ -16,7 +16,7 @@
 #
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
-# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept)   ACCEPT_EULA=1 (skip the EULA question)
+# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks)   ACCEPT_EULA=1 (skip the EULA question)
 set -e
 DIR=/opt/eaglermc
 # keep the memory chosen on an earlier run unless MC_RAM is given
@@ -273,6 +273,26 @@ i=0; while [ $i -lt 240 ] && ! journalctl -u eaglermc-paper --since "-5min" -o c
 systemctl restart eaglermc-proxy
 sleep 4
 systemctl is-active eaglermc-paper eaglermc-proxy
+
+# --- claim blocks: everyone starts with 9 chunks (9 x 16 x 16 = 2304 blocks; MC_CLAIM_BLOCKS to change) ---
+# Applied once per amount: GriefPrevention's starting amount for new players, then everyone who already joined
+# (from Paper's usercache.json) is set to it too, since the starting amount only counts for first joins.
+CLAIM_BLOCKS=${MC_CLAIM_BLOCKS:-2304}
+GPC="$DIR/paper/plugins/GriefPreventionData/config.yml"
+if [ -f "$GPC" ] && [ "$(cat "$DIR/claim-blocks.applied" 2>/dev/null)" != "$CLAIM_BLOCKS" ]; then
+  if grep -q "InitialBlocks:" "$GPC"; then
+    sed -i "s/^\(\s*InitialBlocks:\s*\).*/\1$CLAIM_BLOCKS/" "$GPC"; chown minecraft:minecraft "$GPC"
+    /usr/local/bin/mc gpreload >/dev/null 2>&1 || true
+    n=0
+    for name in $(grep -o '"name" *: *"[A-Za-z0-9_]*"' "$DIR/paper/usercache.json" 2>/dev/null | sed 's/.*"\([A-Za-z0-9_]*\)"$/\1/' | sort -u); do
+      /usr/local/bin/mc setaccruedclaimblocks "$name" "$CLAIM_BLOCKS" >/dev/null 2>&1 && n=$((n+1))
+    done
+    echo "$CLAIM_BLOCKS" > "$DIR/claim-blocks.applied"
+    echo "Land claims: everyone starts with $CLAIM_BLOCKS claim blocks ($((CLAIM_BLOCKS / 256)) chunks); set $n existing player(s) to it."
+  else
+    echo "Couldn't find InitialBlocks in $GPC, so claim blocks are unchanged."
+  fi
+fi
 echo
 echo "Done. Eaglercraft 1.8.8 players join from Panes (Panes Minecraft is in their Multiplayer list), as their Panes name."
 journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3

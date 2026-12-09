@@ -305,8 +305,9 @@ claim land by right-clicking two opposite corners with a golden shovel (placing 
 area around it), check land with a stick, and add friends with `/trust <name>` (build), `/containertrust`,
 `/accesstrust` or `/permissiontrust` (lets them trust others too). Run `/trust` while standing outside your claims
 to trust someone in all of them. `/trustlist`, `/untrust <name>`, `/abandonclaim`, `/claimslist`. Nobody else can
-break, build, open chests, or hurt animals in a claim. Claim blocks start at 100 and grow with play time; admins can
-give more with `/adjustbonusclaimblocks <name> <amount>`. Settings: `paper/plugins/GriefPreventionData/config.yml`.
+break, build, open chests, or hurt animals in a claim. Everyone gets 9 chunks' worth of claim blocks (2304; `MC_CLAIM_BLOCKS` to change): the setup
+script sets GriefPrevention's starting amount and, once per amount, sets players who already joined to it too.
+Players also earn more with play time; admins can give more with `/adjustbonusclaimblocks <name> <amount>`. Settings: `paper/plugins/GriefPreventionData/config.yml`.
 
 ### With Ourselves (online social deduction)
 
