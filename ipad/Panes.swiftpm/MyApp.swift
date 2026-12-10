@@ -43,12 +43,14 @@ final class PanesModel: ObservableObject {
     @Published var showLockHint = false
     @Published var showSoftLockWarning = false
     @Published var mouseConnected = false
+    @Published var keyboardConnected = false
 
     // Persisted settings.
     @Published var sensitivity: Double { didSet { defaults.set(sensitivity, forKey: Keys.sensitivity) } }
     @Published var invertY: Bool { didSet { defaults.set(invertY, forKey: Keys.invertY) } }
     @Published var invertScroll: Bool { didSet { defaults.set(invertScroll, forKey: Keys.invertScroll) } }
     @Published var server: String { didSet { defaults.set(server, forKey: Keys.server) } }
+    @Published var keyboardFix: Bool { didSet { defaults.set(keyboardFix, forKey: Keys.keyboardFix) } }
 
     weak var controller: PanesViewController?
 
@@ -59,6 +61,7 @@ final class PanesModel: ObservableObject {
     private enum Keys {
         static let sensitivity = "panes.sensitivity", invertY = "panes.invertY"
         static let invertScroll = "panes.invertScroll", server = "panes.server"
+        static let keyboardFix = "panes.keyboardFix"
     }
 
     init() {
@@ -67,6 +70,7 @@ final class PanesModel: ObservableObject {
         invertY = d.object(forKey: Keys.invertY) as? Bool ?? false
         invertScroll = d.object(forKey: Keys.invertScroll) as? Bool ?? false
         server = d.string(forKey: Keys.server) ?? Self.defaultServer
+        keyboardFix = d.object(forKey: Keys.keyboardFix) as? Bool ?? true
     }
 
     /// https://<server>/panes/ — the server's Panes start page. A full URL is used as-is.
@@ -284,10 +288,19 @@ struct PanesSettingsView: View {
                         Label("Force Lock Cursor", systemImage: "scope")
                     }
                     LabeledContent("Mouse", value: model.mouseConnected ? "Connected" : "Not detected")
+                    LabeledContent("Keyboard", value: model.keyboardConnected ? "Connected" : "Not detected")
                 } header: {
                     Text("Cursor Lock")
                 } footer: {
                     Text("Games lock the cursor when you click into them. Esc, ⌘⇧L or the on-screen unlock button releases it.")
+                }
+
+                Section {
+                    Toggle("Hardware Keyboard Fix", isOn: $model.keyboardFix)
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("Types your hardware keyboard into Panes when iPadOS doesn't pass it to the page (this happens inside Swift Playgrounds). Click a text box or game first. Paste (⌘V) isn't supported this way.")
                 }
 
                 Section("Mouse") {

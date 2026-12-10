@@ -8,8 +8,11 @@
 //  • Overrides prefersPointerLocked and calls setNeedsUpdateOfPrefersPointerLocked() whenever the
 //    lock changes. PointerLockRouter makes SwiftUI's root hosting controller defer to us.
 //  • Reads raw mouse deltas, buttons and scroll from GCMouse, batches movement once per display
-//    frame and forwards it to the locked frame. The keyboard is left entirely to WebKit (no
-//    GameController keyboard handlers); Esc / ⌘⇧L release the lock through UIKeyCommand.
+//    frame and forwards it to the locked frame.
+//  • Keyboard: inside Swift Playgrounds iPadOS doesn't hand hardware keys to the web view, so
+//    every GCKeyboard key is also sent to the frame the user last clicked (or the locked frame).
+//    The polyfill drops the copy whenever the real key event arrives, so nothing types twice.
+//    Esc (while locked) and ⌘⇧L are handled here and never reach the page.
 //
 
 import UIKit
@@ -51,6 +54,18 @@ final class PanesViewController: UIViewController {
     private var pendingDX: Double = 0
     private var pendingDY: Double = 0
     private var displayLink: CADisplayLink?
+
+    // Hardware keyboard (GameController)
+    private var heldKeys = Set<Int>()
+    private weak var keyWebView: WKWebView?      // where the user last clicked/focused
+    private var keyFrame: WKFrameInfo?
+    private var swallowedKeyUps = Set<Int>()     // key-ups of shortcuts we consumed
+
+    /// USB HID usages for the shortcuts handled natively.
+    private enum HID {
+        static let escape = 0x29, l = 0x0F
+        static let leftShift = 0xE1, rightShift = 0xE5, leftGUI = 0xE3, rightGUI = 0xE7
+    }
 
     /// GCMouse scroll units → DOM wheel pixels. Tune if wheel zoom/weapon-switch feels off.
     private static let wheelPixelsPerUnit: Double = 25
@@ -305,6 +320,9 @@ final class PanesViewController: UIViewController {
         case "request":
             handleLockRequest(webView: sender, frame: message.frameInfo, frameID: frameID,
                               forced: body["forced"] as? Bool ?? false)
+        case "focus":
+            keyWebView = sender
+            keyFrame = message.frameInfo
         case "exit":
             if model.isPointerLocked, frameID == lockedFrameID {
                 setLocked(false, notifyPage: false) // the page already updated itself
@@ -384,17 +402,21 @@ final class PanesViewController: UIViewController {
 
     @objc private func sceneWillDeactivate(_ note: Notification) {
         guard let scene = note.object as? UIScene, scene === view.window?.windowScene else { return }
+        heldKeys.removeAll()
         if model.isPointerLocked { unlock(userInitiated: true) } // like a browser losing focus
     }
 
-    // MARK: - GameController: mouse
+    // MARK: - GameController: mouse & keyboard
 
     private func observeInputDevices() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(mouseDidConnect(_:)), name: .GCMouseDidConnect, object: nil)
-        nc.addObserver(self, selector: #selector(mouseDidDisconnect(_:)), name: .GCMouseDidDisconnect, object: nil)
+        nc.addObserver(self, selector: #selector(inputDeviceDidDisconnect(_:)), name: .GCMouseDidDisconnect, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardDidConnect(_:)), name: .GCKeyboardDidConnect, object: nil)
+        nc.addObserver(self, selector: #selector(inputDeviceDidDisconnect(_:)), name: .GCKeyboardDidDisconnect, object: nil)
 
         GCMouse.mice().forEach(attachMouse)
+        if let keyboard = GCKeyboard.coalesced { attachKeyboard(keyboard) }
         updateDeviceStatus()
     }
 
@@ -403,13 +425,20 @@ final class PanesViewController: UIViewController {
         updateDeviceStatus()
     }
 
-    @objc private func mouseDidDisconnect(_ note: Notification) {
+    @objc private func keyboardDidConnect(_ note: Notification) {
+        if let keyboard = note.object as? GCKeyboard { attachKeyboard(keyboard) }
+        updateDeviceStatus()
+    }
+
+    @objc private func inputDeviceDidDisconnect(_ note: Notification) {
+        if note.object is GCKeyboard { heldKeys.removeAll() }
         // The device list updates after this notification, so re-check on the next turn.
         Task { @MainActor [weak self] in self?.updateDeviceStatus() }
     }
 
     private func updateDeviceStatus() {
         model.mouseConnected = !GCMouse.mice().isEmpty
+        model.keyboardConnected = GCKeyboard.coalesced != nil
     }
 
     private func attachMouse(_ mouse: GCMouse) {
@@ -437,6 +466,13 @@ final class PanesViewController: UIViewController {
         }
         input.scroll.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.mouseScrolled(x: x, y: y) }
+        }
+    }
+
+    private func attachKeyboard(_ keyboard: GCKeyboard) {
+        keyboard.handlerQueue = .main
+        keyboard.keyboardInput?.keyChangedHandler = { [weak self] _, _, keyCode, pressed in
+            MainActor.assumeIsolated { self?.handleHardwareKey(keyCode.rawValue, pressed: pressed) }
         }
     }
 
@@ -492,6 +528,39 @@ final class PanesViewController: UIViewController {
     private func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+    }
+
+    // MARK: Keyboard forwarding
+
+    private func handleHardwareKey(_ code: Int, pressed: Bool) {
+        if pressed { heldKeys.insert(code) } else { heldKeys.remove(code) }
+
+        // Shortcuts handled here never reach the page (and neither do their key-ups).
+        if !pressed, swallowedKeyUps.remove(code) != nil { return }
+        let command = heldKeys.contains(HID.leftGUI) || heldKeys.contains(HID.rightGUI)
+        let shift = heldKeys.contains(HID.leftShift) || heldKeys.contains(HID.rightShift)
+        if pressed, code == HID.l, command, shift {
+            swallowedKeyUps.insert(code)
+            toggleLockShortcut()
+            return
+        }
+        if pressed, code == HID.escape, model.isPointerLocked {
+            swallowedKeyUps.insert(code)
+            unlock()
+            return
+        }
+
+        guard model.keyboardFix else { return }
+        let call = "k(\(code),\(pressed))"
+        if model.isPointerLocked {
+            flushMovement()
+            callLockedFrame(call)
+        } else {
+            // The frame the user last clicked, if it's in the view on screen; else Panes itself.
+            let target = frontWebView
+            let frame = keyWebView === target ? keyFrame : nil
+            target.evaluateJavaScript("window.__ipl&&window.__ipl.\(call)", in: frame, in: .page, completionHandler: nil)
+        }
     }
 
     // MARK: Release keys

@@ -5,14 +5,20 @@
 //  polyfillSource is injected at document start into EVERY frame (Panes games run in iframes).
 //  It replaces the web Pointer Lock API with one that talks to Swift, turns the raw GCMouse data
 //  Swift sends into DOM mouse/pointer/wheel events, and swallows the real (trusted) mouse events
-//  while locked so games never get double clicks. The keyboard is left alone: WebKit delivers
-//  keys natively, so typing in Concord, Gleam and games all works the same locked or not.
+//  while locked so games never get double clicks.
+//
+//  Keyboard: in some hosts (Swift Playgrounds) iPadOS never hands hardware key presses to the web
+//  view. Swift therefore also reads the keyboard through GameController and sends every key to
+//  the frame the user last clicked or focused (__ipl.k). The polyfill waits a moment: if the real
+//  key event arrives, the copy is dropped; otherwise it fires keydown/keypress/keyup and does the
+//  editing itself (typing, Backspace, arrows, Enter, ⌘A/⌘Z) in text boxes. Nothing types twice.
 //
 //  Bridge protocol
 //  ───────────────
 //  JS → Swift  (window.webkit.messageHandlers.pointerLock.postMessage)
 //      { type: "request", forced: Bool, fid: String }   page called requestPointerLock()
 //      { type: "exit", fid: String }                    page called exitPointerLock() / Esc / unloaded
+//      { type: "focus", fid: String }                   user clicked/focused this frame (keyboard target)
 //      `fid` is a random per-frame id so Swift can tell frames apart.
 //
 //  Swift → JS  (evaluateJavaScript in the locked frame, page world)
@@ -20,6 +26,7 @@
 //      __ipl.m(dx, dy)                       mouse movement (already scaled, Y already flipped)
 //      __ipl.b(button, down)                 0 left · 1 middle · 2 right · 3 back · 4 forward
 //      __ipl.w(dx, dy)                       wheel, in pixels
+//      __ipl.k(hidUsage, down)               hardware key from GCKeyboard (USB HID usage code)
 //      __ipl.force()                         lock the element under the screen centre
 //
 
@@ -316,6 +323,204 @@ enum PointerLockScript {
     mods.meta = !!(held.MetaLeft || held.MetaRight);
   }
 
+  // ─────────── Hardware keyboard fallback (GameController → DOM) ───────────
+  // USB HID usage -> [code, key, shiftedKey, legacy keyCode, location]
+  var KEYS = {};
+  function K(hid, code, key, shifted, keyCode, loc) { KEYS[hid] = [code, key, shifted || null, keyCode, loc || 0]; }
+  var ki;
+  for (ki = 0; ki < 26; ki++) {
+    var kl = String.fromCharCode(97 + ki);
+    K(4 + ki, 'Key' + kl.toUpperCase(), kl, kl.toUpperCase(), 65 + ki);
+  }
+  var digitShift = ')!@#$%^&*(';
+  for (ki = 1; ki <= 9; ki++) { K(0x1D + ki, 'Digit' + ki, String(ki), digitShift[ki], 48 + ki); }
+  K(0x27, 'Digit0', '0', ')', 48);
+  K(0x28, 'Enter', 'Enter', null, 13);      K(0x29, 'Escape', 'Escape', null, 27);
+  K(0x2A, 'Backspace', 'Backspace', null, 8); K(0x2B, 'Tab', 'Tab', null, 9);
+  K(0x2C, 'Space', ' ', null, 32);
+  K(0x2D, 'Minus', '-', '_', 189);          K(0x2E, 'Equal', '=', '+', 187);
+  K(0x2F, 'BracketLeft', '[', '{', 219);    K(0x30, 'BracketRight', ']', '}', 221);
+  K(0x31, 'Backslash', '\\', '|', 220);     K(0x33, 'Semicolon', ';', ':', 186);
+  K(0x34, 'Quote', "'", '"', 222);          K(0x35, 'Backquote', '`', '~', 192);
+  K(0x36, 'Comma', ',', '<', 188);          K(0x37, 'Period', '.', '>', 190);
+  K(0x38, 'Slash', '/', '?', 191);          K(0x39, 'CapsLock', 'CapsLock', null, 20);
+  for (ki = 1; ki <= 12; ki++) { K(0x39 + ki, 'F' + ki, 'F' + ki, null, 111 + ki); }
+  K(0x49, 'Insert', 'Insert', null, 45);    K(0x4A, 'Home', 'Home', null, 36);
+  K(0x4B, 'PageUp', 'PageUp', null, 33);    K(0x4C, 'Delete', 'Delete', null, 46);
+  K(0x4D, 'End', 'End', null, 35);          K(0x4E, 'PageDown', 'PageDown', null, 34);
+  K(0x4F, 'ArrowRight', 'ArrowRight', null, 39); K(0x50, 'ArrowLeft', 'ArrowLeft', null, 37);
+  K(0x51, 'ArrowDown', 'ArrowDown', null, 40);   K(0x52, 'ArrowUp', 'ArrowUp', null, 38);
+  K(0x54, 'NumpadDivide', '/', null, 111, 3);   K(0x55, 'NumpadMultiply', '*', null, 106, 3);
+  K(0x56, 'NumpadSubtract', '-', null, 109, 3); K(0x57, 'NumpadAdd', '+', null, 107, 3);
+  K(0x58, 'NumpadEnter', 'Enter', null, 13, 3);
+  for (ki = 1; ki <= 9; ki++) { K(0x58 + ki, 'Numpad' + ki, String(ki), null, 96 + ki, 3); }
+  K(0x62, 'Numpad0', '0', null, 96, 3);     K(0x63, 'NumpadDecimal', '.', null, 110, 3);
+  K(0x64, 'IntlBackslash', '\\', '|', 220);
+  K(0xE0, 'ControlLeft', 'Control', null, 17, 1); K(0xE1, 'ShiftLeft', 'Shift', null, 16, 1);
+  K(0xE2, 'AltLeft', 'Alt', null, 18, 1);         K(0xE3, 'MetaLeft', 'Meta', null, 91, 1);
+  K(0xE4, 'ControlRight', 'Control', null, 17, 2); K(0xE5, 'ShiftRight', 'Shift', null, 16, 2);
+  K(0xE6, 'AltRight', 'Alt', null, 18, 2);        K(0xE7, 'MetaRight', 'Meta', null, 93, 2);
+
+  var lastTrusted = {};     // "code:keydown" -> time the real event arrived
+  var capsOn = false;
+  var repeatTimer = 0, repeatCode = '';
+  var lastClaim = 0;
+
+  // Tell Swift this frame should receive the keyboard (throttled).
+  function claimKeyboard() {
+    var t = now();
+    if (t - lastClaim < 150) { return; }
+    lastClaim = t;
+    post({ type: 'focus' });
+  }
+  document.addEventListener('focusin', function (e) {
+    if (e.target && (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME')) { return; } // the child claims it
+    claimKeyboard();
+  }, true);
+  window.addEventListener('focus', claimKeyboard, true);
+
+  function keyTarget() {
+    var ae = document.activeElement;
+    if (ae && ae !== document.body && ae !== document.documentElement) { return ae; }
+    return lockEl || document.body || document.documentElement;
+  }
+
+  var TEXT_TYPES = { '': 1, text: 1, search: 1, email: 1, url: 1, tel: 1, password: 1, number: 1 };
+  function editable(el) {
+    if (!el) { return false; }
+    if (el.isContentEditable) { return true; }
+    if (el.disabled || el.readOnly) { return false; }
+    if (el.tagName === 'TEXTAREA') { return true; }
+    return el.tagName === 'INPUT' && !!TEXT_TYPES[(el.getAttribute('type') || '').toLowerCase()];
+  }
+
+  function exec(cmd, arg) {
+    try { return document.execCommand(cmd, false, arg); } catch (e) { return false; }
+  }
+
+  function insertText(el, text) {
+    if (exec('insertText', text)) { return; }
+    if (typeof el.selectionStart === 'number' && el.setRangeText) {   // fallback for value-based fields
+      var a = el.selectionStart, b = el.selectionEnd;
+      el.setRangeText(text, a, b, 'end');
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    }
+  }
+
+  function deleteText(el, forward) {
+    if (exec(forward ? 'forwardDelete' : 'delete')) { return; }
+    if (typeof el.selectionStart === 'number' && el.setRangeText) {
+      var a = el.selectionStart, b = el.selectionEnd;
+      if (a === b) { if (forward) { b = Math.min(el.value.length, b + 1); } else { a = Math.max(0, a - 1); } }
+      if (a === b) { return; }
+      el.setRangeText('', a, b, 'end');
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: forward ? 'deleteContentForward' : 'deleteContentBackward' }));
+    }
+  }
+
+  function moveCaret(dir, granularity) {
+    var sel = window.getSelection && window.getSelection();
+    if (sel && sel.modify) { sel.modify(mods.shift ? 'extend' : 'move', dir, granularity); }
+  }
+
+  // The default actions a real key press would have had in a text box.
+  function editDefault(el, code, keyVal) {
+    if (mods.meta || mods.ctrl) {
+      if (code === 'KeyA') { exec('selectAll'); }
+      else if (code === 'KeyZ') { exec(mods.shift ? 'redo' : 'undo'); }
+      else if (code === 'Backspace') { moveCaret('backward', 'lineboundary'); deleteText(el, false); }
+      return;
+    }
+    switch (code) {
+      case 'Backspace': deleteText(el, false); break;
+      case 'Delete': deleteText(el, true); break;
+      case 'ArrowLeft': moveCaret('backward', mods.alt ? 'word' : 'character'); break;
+      case 'ArrowRight': moveCaret('forward', mods.alt ? 'word' : 'character'); break;
+      case 'ArrowUp': moveCaret('backward', 'line'); break;
+      case 'ArrowDown': moveCaret('forward', 'line'); break;
+      case 'Home': moveCaret('backward', 'lineboundary'); break;
+      case 'End': moveCaret('forward', 'lineboundary'); break;
+      case 'Enter': case 'NumpadEnter':
+        if (el.tagName === 'TEXTAREA') { insertText(el, '\n'); }
+        else if (el.isContentEditable) { exec('insertParagraph'); }
+        else if (el.form) { if (el.form.requestSubmit) { el.form.requestSubmit(); } else { el.form.submit(); } }
+        break;
+      default:
+        if (keyVal.length === 1) { insertText(el, keyVal); }
+    }
+  }
+
+  function fireKey(type, info, keyVal, charCode, repeat) {
+    var t = keyTarget();
+    var init = {
+      key: keyVal, code: info[0], location: info[4], repeat: !!repeat,
+      bubbles: true, cancelable: true, composed: true, view: window,
+      shiftKey: mods.shift, ctrlKey: mods.ctrl, altKey: mods.alt, metaKey: mods.meta
+    };
+    var ev = new KeyboardEvent(type, init);
+    var kc = type === 'keypress' ? charCode : info[3];
+    define(ev, 'keyCode', { value: kc });
+    define(ev, 'which', { value: kc });
+    define(ev, 'charCode', { value: type === 'keypress' ? charCode : 0 });
+    return t.dispatchEvent(ev);
+  }
+
+  function keyValue(info) {
+    if (/^Key/.test(info[0])) { return (mods.shift !== capsOn) ? info[2] : info[1]; }
+    return (mods.shift && info[2]) ? info[2] : info[1];
+  }
+
+  function pressKey(info, repeat) {
+    var keyVal = keyValue(info);
+    if (!fireKey('keydown', info, keyVal, 0, repeat)) { return; }   // page cancelled it
+    var el = keyTarget();
+    var printable = keyVal.length === 1 && !mods.ctrl && !mods.meta;
+    if (printable || info[0] === 'Enter' || info[0] === 'NumpadEnter') {
+      var cc = printable ? keyVal.charCodeAt(0) : 13;
+      if (!fireKey('keypress', info, printable ? keyVal : 'Enter', cc, repeat)) { return; }
+    }
+    if (editable(el)) { editDefault(el, info[0], keyVal); }
+  }
+
+  function stopRepeat() { if (repeatTimer) { clearTimeout(repeatTimer); repeatTimer = 0; repeatCode = ''; } }
+
+  function synthKey(info, down) {
+    var code = info[0];
+    if (down) {
+      if (code === 'CapsLock') { capsOn = !capsOn; }
+      held[code] = true; recomputeMods();
+      pressKey(info, false);
+      // Key repeat (held Backspace, arrows, letters) only matters for typing, not for games.
+      stopRepeat();
+      if (editable(keyTarget()) && !/^(Shift|Control|Alt|Meta|Caps)/.test(code)) {
+        repeatCode = code;
+        var tick = function () {
+          if (repeatCode !== code || !held[code]) { return; }
+          pressKey(info, true);
+          repeatTimer = setTimeout(tick, 40);
+        };
+        repeatTimer = setTimeout(tick, 450);
+      }
+    } else {
+      if (repeatCode === code) { stopRepeat(); }
+      held[code] = false; recomputeMods();
+      fireKey('keyup', info, keyValue(info), 0, false);
+    }
+  }
+
+  // Called by Swift for every GameController key. Wait briefly; if the real event shows up,
+  // WebKit already handled the key and the copy is dropped.
+  function key(hid, down) {
+    var info = KEYS[hid];
+    if (!info) { return; }
+    var id = info[0] + (down ? ':keydown' : ':keyup'), sent = now();
+    setTimeout(function () {
+      var seen = lastTrusted[id];
+      if (seen && Math.abs(seen - sent) < 300) { return; }
+      synthKey(info, down);
+    }, 60);
+  }
+
   // ─────────────── Trusted-event guard (runs before any page listener) ───────────────
   // While locked, real mouse/pointer events are swallowed so the game only sees the synthetic
   // GameController-driven stream (no doubled clicks). Keys pass through untouched, except Esc,
@@ -332,7 +537,11 @@ enum PointerLockScript {
     if (t === 'mousedown' || t === 'pointerdown' || t === 'touchend' || t === 'keydown' || t === 'click') {
       lastGestureAt = now();
     }
-    if ((t === 'keydown' || t === 'keyup') && e.code) { held[e.code] = (t === 'keydown'); recomputeMods(); }
+    if ((t === 'keydown' || t === 'keyup') && e.code) {
+      held[e.code] = (t === 'keydown'); recomputeMods();
+      lastTrusted[e.code + ':' + t] = now();   // the real key arrived: drop the GameController copy
+    }
+    if (t === 'mousedown' || t === 'pointerdown' || t === 'touchend') { claimKeyboard(); }
     if (!lockEl) {
       if ((t === 'mousemove' || t === 'pointermove') && typeof e.clientX === 'number') { lastX = e.clientX; lastY = e.clientY; }
       return;
@@ -382,7 +591,7 @@ enum PointerLockScript {
   }
 
   var api = Object.freeze({
-    version: 2, native: nativeState, m: move, b: button, w: wheel, force: force
+    version: 3, native: nativeState, m: move, b: button, w: wheel, k: key, force: force
   });
   try {
     Object.defineProperty(window, '__ipl', { value: api, configurable: false, enumerable: false, writable: false });
