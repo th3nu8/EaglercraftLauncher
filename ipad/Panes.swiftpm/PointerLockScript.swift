@@ -19,6 +19,7 @@
 //      { type: "request", forced: Bool, fid: String }   page called requestPointerLock()
 //      { type: "exit", fid: String }                    page called exitPointerLock() / Esc / unloaded
 //      { type: "focus", fid: String }                   user clicked/focused this frame (keyboard target)
+//      { type: "kdbg", ... }                            keyboard counters for the on-screen key monitor
 //      `fid` is a random per-frame id so Swift can tell frames apart.
 //
 //  Swift → JS  (evaluateJavaScript in the locked frame, page world)
@@ -361,7 +362,22 @@ enum PointerLockScript {
   K(0xE4, 'ControlRight', 'Control', null, 17, 2); K(0xE5, 'ShiftRight', 'Shift', null, 16, 2);
   K(0xE6, 'AltRight', 'Alt', null, 18, 2);        K(0xE7, 'MetaRight', 'Meta', null, 93, 2);
 
-  var lastTrusted = {};     // "code:keydown" -> time the real event arrived
+  var lastTrusted = {};     // "code:keydown" -> { t: time, ev: the real event }
+  var lastInputAt = 0;      // last real beforeinput/input (WebKit actually inserted text)
+  var kstat = { gc: 0, real: 0, typed: 0, fixed: 0, dropped: 0, last: '' };
+  var statTimer = 0;
+  function sendStats() {
+    if (statTimer) { return; }
+    statTimer = setTimeout(function () {
+      statTimer = 0;
+      post({ type: 'kdbg', gc: kstat.gc, real: kstat.real, typed: kstat.typed, fixed: kstat.fixed,
+             dropped: kstat.dropped, last: kstat.last, target: describe(keyTarget()) });
+    }, 150);
+  }
+  function describe(el) {
+    if (!el || !el.tagName) { return '?'; }
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (editable(el) ? ' (text)' : '');
+  }
   var capsOn = false;
   var repeatTimer = 0, repeatCode = '';
   var lastClaim = 0;
@@ -508,16 +524,30 @@ enum PointerLockScript {
     }
   }
 
-  // Called by Swift for every GameController key. Wait briefly; if the real event shows up,
-  // WebKit already handled the key and the copy is dropped.
+  // Called by Swift for every GameController key. Wait briefly to see what WebKit did:
+  //  • no real key event       → fire the whole key (events + text editing) ourselves
+  //  • real event, text went in → nothing to do, drop the copy
+  //  • real event, but no text  → WebKit delivered the event without typing (no input session):
+  //                               do just the text editing, so nothing is typed twice
   function key(hid, down) {
     var info = KEYS[hid];
     if (!info) { return; }
+    kstat.gc++; kstat.last = info[0];
     var id = info[0] + (down ? ':keydown' : ':keyup'), sent = now();
     setTimeout(function () {
       var seen = lastTrusted[id];
-      if (seen && Math.abs(seen - sent) < 300) { return; }
-      synthKey(info, down);
+      if (!seen || Math.abs(seen.t - sent) > 300) {
+        kstat.typed++; sendStats();
+        synthKey(info, down);
+        return;
+      }
+      kstat.dropped++;
+      if (down && !seen.ev.defaultPrevented && lastInputAt < seen.t && !mods.ctrl && !mods.meta) {
+        var el = keyTarget(), keyVal = keyValue(info);
+        var edits = keyVal.length === 1 || /^(Backspace|Delete|Enter|NumpadEnter|Arrow|Home|End)/.test(info[0]);
+        if (edits && editable(el)) { kstat.fixed++; editDefault(el, info[0], keyVal); }
+      }
+      sendStats();
     }, 60);
   }
 
@@ -539,8 +569,10 @@ enum PointerLockScript {
     }
     if ((t === 'keydown' || t === 'keyup') && e.code) {
       held[e.code] = (t === 'keydown'); recomputeMods();
-      lastTrusted[e.code + ':' + t] = now();   // the real key arrived: drop the GameController copy
+      lastTrusted[e.code + ':' + t] = { t: now(), ev: e };   // the real key arrived
+      if (t === 'keydown') { kstat.real++; kstat.last = e.code; sendStats(); }
     }
+    if (t === 'beforeinput' || t === 'input') { lastInputAt = now(); }
     if (t === 'mousedown' || t === 'pointerdown' || t === 'touchend') { claimKeyboard(); }
     if (!lockEl) {
       if ((t === 'mousemove' || t === 'pointermove') && typeof e.clientX === 'number') { lastX = e.clientX; lastY = e.clientY; }
@@ -557,7 +589,7 @@ enum PointerLockScript {
       if (e.cancelable) { e.preventDefault(); }
     }
   }
-  Object.keys(MOUSE_T).concat(Object.keys(POINTER_T), Object.keys(KEY_T), ['touchend']).forEach(function (t) {
+  Object.keys(MOUSE_T).concat(Object.keys(POINTER_T), Object.keys(KEY_T), ['touchend', 'beforeinput', 'input']).forEach(function (t) {
     window.addEventListener(t, guard, { capture: true, passive: false });
   });
 

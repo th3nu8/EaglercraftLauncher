@@ -45,6 +45,12 @@ final class PanesModel: ObservableObject {
     @Published var mouseConnected = false
     @Published var keyboardConnected = false
 
+    // Key monitor (Settings → Show Key Monitor): where hardware keys get to.
+    @Published var showKeyMonitor = false
+    @Published var keyMonitorApp = "app: no keys yet"
+    @Published var keyMonitorPage = "page: no keys yet"
+    @Published var keyMonitorFrame = "-"
+
     // Persisted settings.
     @Published var sensitivity: Double { didSet { defaults.set(sensitivity, forKey: Keys.sensitivity) } }
     @Published var invertY: Bool { didSet { defaults.set(invertY, forKey: Keys.invertY) } }
@@ -135,6 +141,13 @@ struct PanesRootView: View {
             if let error = model.loadError {
                 LoadErrorView(message: error, model: model)
             }
+
+            if model.showKeyMonitor {
+                KeyMonitor(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
@@ -206,6 +219,18 @@ struct LoadErrorView: View {
 }
 
 // MARK: - Overlays
+
+struct KeyMonitor: View {
+    @ObservedObject var model: PanesModel
+
+    var body: some View {
+        Text("\(model.keyMonitorApp)\n\(model.keyMonitorPage)\nkeys go to: \(model.keyMonitorFrame)")
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(.green)
+            .padding(8)
+            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
 
 struct StatusBanners: View {
     @ObservedObject var model: PanesModel
@@ -297,6 +322,7 @@ struct PanesSettingsView: View {
 
                 Section {
                     Toggle("Hardware Keyboard Fix", isOn: $model.keyboardFix)
+                    Toggle("Show Key Monitor", isOn: $model.showKeyMonitor)
                 } header: {
                     Text("Keyboard")
                 } footer: {

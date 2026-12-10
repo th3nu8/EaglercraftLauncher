@@ -60,6 +60,7 @@ final class PanesViewController: UIViewController {
     private weak var keyWebView: WKWebView?      // where the user last clicked/focused
     private var keyFrame: WKFrameInfo?
     private var swallowedKeyUps = Set<Int>()     // key-ups of shortcuts we consumed
+    private var gcKeyCount = 0
 
     /// USB HID usages for the shortcuts handled natively.
     private enum HID {
@@ -323,6 +324,11 @@ final class PanesViewController: UIViewController {
         case "focus":
             keyWebView = sender
             keyFrame = message.frameInfo
+            model.keyMonitorFrame = message.frameInfo.isMainFrame ? "Panes" : (message.frameInfo.securityOrigin.host.isEmpty ? "frame" : message.frameInfo.securityOrigin.host)
+        case "kdbg":
+            let n = { (k: String) in (body[k] as? Int) ?? 0 }
+            model.keyMonitorPage = "page: \(n("real")) real · \(n("typed")) typed by app · \(n("fixed")) text fixed · \(n("dropped")) dupes"
+                + "\nlast: \(body["last"] as? String ?? "-") → \(body["target"] as? String ?? "?")"
         case "exit":
             if model.isPointerLocked, frameID == lockedFrameID {
                 setLocked(false, notifyPage: false) // the page already updated itself
@@ -534,6 +540,10 @@ final class PanesViewController: UIViewController {
 
     private func handleHardwareKey(_ code: Int, pressed: Bool) {
         if pressed { heldKeys.insert(code) } else { heldKeys.remove(code) }
+        if pressed {
+            gcKeyCount += 1
+            model.keyMonitorApp = "app: \(gcKeyCount) keys from keyboard (last 0x\(String(code, radix: 16)))"
+        }
 
         // Shortcuts handled here never reach the page (and neither do their key-ups).
         if !pressed, swallowedKeyUps.remove(code) != nil { return }
