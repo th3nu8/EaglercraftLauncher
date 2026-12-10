@@ -43,7 +43,6 @@ final class PanesModel: ObservableObject {
     @Published var showLockHint = false
     @Published var showSoftLockWarning = false
     @Published var mouseConnected = false
-    @Published var keyboardConnected = false
 
     // Persisted settings.
     @Published var sensitivity: Double { didSet { defaults.set(sensitivity, forKey: Keys.sensitivity) } }
@@ -175,6 +174,9 @@ struct SettingsTab: View {
         .popover(isPresented: $model.showSettings, arrowEdge: .top) {
             PanesSettingsView(model: model)
         }
+        .onChange(of: model.showSettings) { _, shown in
+            if !shown { model.controller?.focusWebContent() } // give the keyboard back to Panes
+        }
     }
 }
 
@@ -282,7 +284,6 @@ struct PanesSettingsView: View {
                         Label("Force Lock Cursor", systemImage: "scope")
                     }
                     LabeledContent("Mouse", value: model.mouseConnected ? "Connected" : "Not detected")
-                    LabeledContent("Keyboard", value: model.keyboardConnected ? "Connected" : "Not detected")
                 } header: {
                     Text("Cursor Lock")
                 } footer: {

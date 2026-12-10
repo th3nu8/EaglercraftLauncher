@@ -8,8 +8,8 @@
 //  • Overrides prefersPointerLocked and calls setNeedsUpdateOfPrefersPointerLocked() whenever the
 //    lock changes. PointerLockRouter makes SwiftUI's root hosting controller defer to us.
 //  • Reads raw mouse deltas, buttons and scroll from GCMouse, batches movement once per display
-//    frame and forwards it to the locked frame. The keyboard stays native (WebKit), and GCKeyboard
-//    only watches for Esc / ⌘⇧L so the lock can always be released.
+//    frame and forwards it to the locked frame. The keyboard is left entirely to WebKit (no
+//    GameController keyboard handlers); Esc / ⌘⇧L release the lock through UIKeyCommand.
 //
 
 import UIKit
@@ -51,16 +51,9 @@ final class PanesViewController: UIViewController {
     private var pendingDX: Double = 0
     private var pendingDY: Double = 0
     private var displayLink: CADisplayLink?
-    private var heldKeys = Set<Int>()
 
     /// GCMouse scroll units → DOM wheel pixels. Tune if wheel zoom/weapon-switch feels off.
     private static let wheelPixelsPerUnit: Double = 25
-
-    /// USB HID usages watched for the release shortcuts.
-    private enum HID {
-        static let escape = 0x29, l = 0x0F
-        static let leftShift = 0xE1, rightShift = 0xE5, leftGUI = 0xE3, rightGUI = 0xE7
-    }
 
     init(model: PanesModel) {
         self.model = model
@@ -129,7 +122,19 @@ final class PanesViewController: UIViewController {
         wv.scrollView.contentInsetAdjustmentBehavior = .never   // Panes gets every pixel
         wv.scrollView.bounces = false
         if #available(iOS 16.4, *) { wv.isInspectable = true } // debug from Safari on a Mac
+
+        // Any tap or click on the page hands the hardware keyboard back to it.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(webViewTapped(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        wv.addGestureRecognizer(tap)
         return wv
+    }
+
+    @objc private func webViewTapped(_ recognizer: UITapGestureRecognizer) {
+        focusWebContent()
     }
 
     private func pin(_ child: UIView, in parent: UIView) {
@@ -144,7 +149,7 @@ final class PanesViewController: UIViewController {
     }
 
     /// Hardware keys go to whichever responder is first; make sure that's the page.
-    private func focusWebContent() {
+    func focusWebContent() {
         guard presentedViewController == nil else { return }
         _ = frontWebView.becomeFirstResponder()
     }
@@ -379,21 +384,17 @@ final class PanesViewController: UIViewController {
 
     @objc private func sceneWillDeactivate(_ note: Notification) {
         guard let scene = note.object as? UIScene, scene === view.window?.windowScene else { return }
-        heldKeys.removeAll()
         if model.isPointerLocked { unlock(userInitiated: true) } // like a browser losing focus
     }
 
-    // MARK: - GameController: mouse & release keys
+    // MARK: - GameController: mouse
 
     private func observeInputDevices() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(mouseDidConnect(_:)), name: .GCMouseDidConnect, object: nil)
-        nc.addObserver(self, selector: #selector(inputDeviceDidDisconnect(_:)), name: .GCMouseDidDisconnect, object: nil)
-        nc.addObserver(self, selector: #selector(keyboardDidConnect(_:)), name: .GCKeyboardDidConnect, object: nil)
-        nc.addObserver(self, selector: #selector(inputDeviceDidDisconnect(_:)), name: .GCKeyboardDidDisconnect, object: nil)
+        nc.addObserver(self, selector: #selector(mouseDidDisconnect(_:)), name: .GCMouseDidDisconnect, object: nil)
 
         GCMouse.mice().forEach(attachMouse)
-        if let keyboard = GCKeyboard.coalesced { attachKeyboard(keyboard) }
         updateDeviceStatus()
     }
 
@@ -402,20 +403,13 @@ final class PanesViewController: UIViewController {
         updateDeviceStatus()
     }
 
-    @objc private func keyboardDidConnect(_ note: Notification) {
-        if let keyboard = note.object as? GCKeyboard { attachKeyboard(keyboard) }
-        updateDeviceStatus()
-    }
-
-    @objc private func inputDeviceDidDisconnect(_ note: Notification) {
-        if note.object is GCKeyboard { heldKeys.removeAll() }
+    @objc private func mouseDidDisconnect(_ note: Notification) {
         // The device list updates after this notification, so re-check on the next turn.
         Task { @MainActor [weak self] in self?.updateDeviceStatus() }
     }
 
     private func updateDeviceStatus() {
         model.mouseConnected = !GCMouse.mice().isEmpty
-        model.keyboardConnected = GCKeyboard.coalesced != nil
     }
 
     private func attachMouse(_ mouse: GCMouse) {
@@ -443,15 +437,6 @@ final class PanesViewController: UIViewController {
         }
         input.scroll.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.mouseScrolled(x: x, y: y) }
-        }
-    }
-
-    /// The keyboard itself stays native (WebKit). GameController only watches for the release
-    /// keys, because they must work even if the page swallows key presses.
-    private func attachKeyboard(_ keyboard: GCKeyboard) {
-        keyboard.handlerQueue = .main
-        keyboard.keyboardInput?.keyChangedHandler = { [weak self] _, _, keyCode, pressed in
-            MainActor.assumeIsolated { self?.handleHardwareKey(keyCode.rawValue, pressed: pressed) }
         }
     }
 
@@ -511,20 +496,6 @@ final class PanesViewController: UIViewController {
 
     // MARK: Release keys
 
-    private func handleHardwareKey(_ code: Int, pressed: Bool) {
-        if pressed { heldKeys.insert(code) } else { heldKeys.remove(code) }
-
-        let command = heldKeys.contains(HID.leftGUI) || heldKeys.contains(HID.rightGUI)
-        let shift = heldKeys.contains(HID.leftShift) || heldKeys.contains(HID.rightShift)
-        if pressed, code == HID.l, command, shift {
-            toggleLockShortcut()
-        } else if pressed, code == HID.escape, model.isPointerLocked {
-            unlock()
-        }
-    }
-
-    override var canBecomeFirstResponder: Bool { true }
-
     /// Key commands are matched before web content sees the key. Esc is only claimed while
     /// locked, so Panes and its games still get Esc when the cursor is free.
     override var keyCommands: [UIKeyCommand]? {
@@ -545,7 +516,7 @@ final class PanesViewController: UIViewController {
                              input: "r", modifierFlags: [.command, .shift])]
     }
 
-    /// GCKeyboard and UIKeyCommand can both see the same ⌘⇧L press; act on it once.
+    /// Debounced so a key-repeat can't flip the lock back and forth.
     @objc private func toggleLockShortcut() {
         let now = CACurrentMediaTime()
         guard now - lastShortcutTime > 0.35 else { return }
@@ -697,6 +668,16 @@ extension PanesViewController: WKUIDelegate {
         }
         focusWebContent()
         return result
+    }
+}
+
+// MARK: - Focus tap
+
+extension PanesViewController: UIGestureRecognizerDelegate {
+    /// Never compete with WebKit's own gestures: the focus tap only observes.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 }
 
