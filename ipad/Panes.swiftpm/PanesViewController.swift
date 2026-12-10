@@ -121,7 +121,7 @@ final class PanesViewController: UIViewController {
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         let ucc = config.userContentController
         ucc.add(ScriptMessageProxy(owner: self), contentWorld: .page, name: PointerLockScript.messageHandlerName)
-        ucc.addUserScript(PointerLockScript.userScript())
+        ucc.addUserScript(PointerLockScript.userScript(builtInKeyboard: model.builtInKeyboard))
         return config
     }
 
@@ -168,6 +168,13 @@ final class PanesViewController: UIViewController {
     func focusWebContent() {
         guard presentedViewController == nil else { return }
         _ = frontWebView.becomeFirstResponder()
+    }
+
+    /// Built-in keyboard switched on/off: new pages get the matching script (reload to apply).
+    func scriptSettingsChanged() {
+        let ucc = webView.configuration.userContentController
+        ucc.removeAllUserScripts()
+        ucc.addUserScript(PointerLockScript.userScript(builtInKeyboard: model.builtInKeyboard))
     }
 
     // MARK: Commands (used by SwiftUI)
@@ -325,6 +332,12 @@ final class PanesViewController: UIViewController {
             keyWebView = sender
             keyFrame = message.frameInfo
             model.keyMonitorFrame = message.frameInfo.isMainFrame ? "Panes" : (message.frameInfo.securityOrigin.host.isEmpty ? "frame" : message.frameInfo.securityOrigin.host)
+        case "edit":
+            if sender === frontWebView {
+                keyWebView = sender
+                keyFrame = message.frameInfo
+                model.textFieldActive = body["on"] as? Bool ?? false
+            }
         case "kdbg":
             let n = { (k: String) in (body[k] as? Int) ?? 0 }
             model.keyMonitorPage = "page: \(n("real")) real · \(n("typed")) typed by app · \(n("fixed")) text fixed · \(n("dropped")) dupes"
@@ -562,6 +575,13 @@ final class PanesViewController: UIViewController {
 
         guard model.keyboardFix else { return }
         forwardKey("k(\(code),\(pressed))")
+    }
+
+    /// Text from the built-in keyboard, typed into the focused text box.
+    func sendText(_ text: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        forwardKey("t(\(json)[0])")
     }
 
     /// A key from the on-screen game keys: pressed straight into the game, no waiting.

@@ -20,6 +20,7 @@
 //      { type: "exit", fid: String }                    page called exitPointerLock() / Esc / unloaded
 //      { type: "focus", fid: String }                   user clicked/focused this frame (keyboard target)
 //      { type: "kdbg", ... }                            keyboard counters for the on-screen key monitor
+//      { type: "edit", on: Bool }                       a text box gained/lost focus (built-in keyboard)
 //      `fid` is a random per-frame id so Swift can tell frames apart.
 //
 //  Swift → JS  (evaluateJavaScript in the locked frame, page world)
@@ -29,6 +30,7 @@
 //      __ipl.w(dx, dy)                       wheel, in pixels
 //      __ipl.k(hidUsage, down, immediate)    a key (USB HID usage code): from GCKeyboard, or with
 //                                            immediate=true from the on-screen game keys
+//      __ipl.t(text)                         type text from the built-in keyboard into the focused box
 //      __ipl.force()                         lock the element under the screen centre
 //
 
@@ -44,8 +46,11 @@ enum PointerLockScript {
     static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-    static func userScript() -> WKUserScript {
-        WKUserScript(source: polyfillSource,
+    /// builtInKeyboard: text boxes get inputmode="none" so iPadOS's own keyboard stays away and
+    /// the app's built-in keyboard is used instead.
+    static func userScript(builtInKeyboard: Bool) -> WKUserScript {
+        WKUserScript(source: polyfillSource.replacingOccurrences(of: "__IPL_CONFIG__",
+                                                                 with: "{\"builtInKeyboard\":\(builtInKeyboard)}"),
                      injectionTime: .atDocumentStart,
                      forMainFrameOnly: false,   // games live in iframes
                      in: .page)                 // must patch the page's own prototypes
@@ -57,6 +62,7 @@ enum PointerLockScript {
 (function iplMain() {
   'use strict';
   if (window.__ipl) { return; }
+  var CFG = __IPL_CONFIG__;
   var SRC = '(' + iplMain + ')();';   // this whole script, to install into frames WebKit skips
 
   var mh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pointerLock;
@@ -394,6 +400,43 @@ enum PointerLockScript {
   function onFocusIn(e) {
     if (e.target && (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME')) { return; } // the child claims it
     claimKeyboard();
+    if (CFG.builtInKeyboard && editable(e.target) && !e.target.hasAttribute('data-ipl-im')) {
+      // keep iPadOS's own keyboard away; the app shows its built-in one
+      e.target.setAttribute('data-ipl-im', e.target.getAttribute('inputmode') || '');
+      e.target.setAttribute('inputmode', 'none');
+    }
+    reportEdit();
+  }
+  function onFocusOut() { setTimeout(reportEdit, 0); }
+  var editOn = false;
+  function reportEdit() {
+    var on = editable(document.activeElement);
+    if (on !== editOn) { editOn = on; post({ type: 'edit', on: on }); }
+  }
+
+  // Built-in keyboard: type each character as a real key would (keydown/keypress/input/keyup).
+  var REV = null;   // character -> [KEYS entry, needs Shift]
+  function typeText(text) {
+    if (!REV) {
+      REV = {};
+      Object.keys(KEYS).forEach(function (h) {
+        var info = KEYS[h];
+        if (info[4] === 3) { return; }   // keypad keys: prefer the main ones
+        if (info[1].length === 1 && !REV[info[1]]) { REV[info[1]] = [info, false]; }
+        if (info[2] && info[2].length === 1 && !REV[info[2]]) { REV[info[2]] = [info, true]; }
+      });
+    }
+    var shiftInfo = KEYS[0xE1];
+    Array.prototype.forEach.call(String(text), function (ch) {
+      var r = REV[ch];
+      if (!r) { var el = keyTarget(); if (editable(el)) { insertText(el, ch); } return; }
+      var wantShift = r[1] || (/^Key/.test(r[0][0]) && ch !== ch.toLowerCase());
+      var addShift = wantShift && !mods.shift;
+      if (addShift) { synthKey(shiftInfo, true); }
+      synthKey(r[0], true);
+      synthKey(r[0], false);
+      if (addShift) { synthKey(shiftInfo, false); }
+    });
   }
 
   function keyTarget() {
@@ -607,6 +650,7 @@ enum PointerLockScript {
     window.removeEventListener('pagehide', onPageHide, true); window.addEventListener('pagehide', onPageHide, true);
     window.removeEventListener('focus', claimKeyboard, true); window.addEventListener('focus', claimKeyboard, true);
     document.removeEventListener('focusin', onFocusIn, true); document.addEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', onFocusOut, true); document.addEventListener('focusout', onFocusOut, true);
   }
   attachListeners();
 
@@ -681,7 +725,7 @@ enum PointerLockScript {
   }
 
   var api = Object.freeze({
-    version: 3, native: nativeState, m: move, b: button, w: wheel, k: key, force: force
+    version: 4, native: nativeState, m: move, b: button, w: wheel, k: key, t: typeText, force: force
   });
   try {
     Object.defineProperty(window, '__ipl', { value: api, configurable: false, enumerable: false, writable: false });
