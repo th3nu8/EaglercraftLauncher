@@ -27,7 +27,8 @@
 //      __ipl.m(dx, dy)                       mouse movement (already scaled, Y already flipped)
 //      __ipl.b(button, down)                 0 left · 1 middle · 2 right · 3 back · 4 forward
 //      __ipl.w(dx, dy)                       wheel, in pixels
-//      __ipl.k(hidUsage, down)               hardware key from GCKeyboard (USB HID usage code)
+//      __ipl.k(hidUsage, down, immediate)    a key (USB HID usage code): from GCKeyboard, or with
+//                                            immediate=true from the on-screen game keys
 //      __ipl.force()                         lock the element under the screen centre
 //
 
@@ -529,9 +530,10 @@ enum PointerLockScript {
   //  • real event, text went in → nothing to do, drop the copy
   //  • real event, but no text  → WebKit delivered the event without typing (no input session):
   //                               do just the text editing, so nothing is typed twice
-  function key(hid, down) {
+  function key(hid, down, immediate) {
     var info = KEYS[hid];
     if (!info) { return; }
+    if (immediate) { synthKey(info, !!down); return; }   // on-screen game keys: no real key to wait for
     kstat.gc++; kstat.last = info[0];
     var id = info[0] + (down ? ':keydown' : ':keyup'), sent = now();
     setTimeout(function () {

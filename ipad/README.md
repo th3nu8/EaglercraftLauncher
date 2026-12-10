@@ -3,10 +3,10 @@
 Panes as an iPad app (Swift Playgrounds). It opens `https://infoforscholars.com/panes/` full
 screen and gives Panes games real mouse lock: it bridges iPadOS cursor lock
 (`prefersPointerLocked` + GameController `GCMouse`) to the web Pointer Lock API, so games get raw
-mouse look on an iPad with a mouse or trackpad. Inside Swift Playgrounds iPadOS doesn't pass the
-hardware keyboard to the web page, so the app also reads it through GameController and types it
-into whatever you last clicked (Settings → Hardware Keyboard Fix); if the real key arrives, the
-copy is dropped. Links to other sites open in Safari; pop-up tabs from Panes open on top with a close
+mouse look on an iPad with a mouse or trackpad. Swift Playgrounds doesn't pass a hardware keyboard
+to apps it runs (a long-standing Playgrounds bug), so games get on-screen game keys instead: a
+touch pad with 1 2 3 Tab / Q W E R / A S D F / Shift Ctrl Space that you can hold, several at
+once (Settings → On-Screen Game Keys). For typing, use the on-screen keyboard. Links to other sites open in Safari; pop-up tabs from Panes open on top with a close
 button.
 
 - `Panes.swiftpm/` — the source (`MyApp.swift`, `PanesViewController.swift`, `PointerLockScript.swift`)

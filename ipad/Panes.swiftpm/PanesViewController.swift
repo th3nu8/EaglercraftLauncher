@@ -561,12 +561,21 @@ final class PanesViewController: UIViewController {
         }
 
         guard model.keyboardFix else { return }
-        let call = "k(\(code),\(pressed))"
+        forwardKey("k(\(code),\(pressed))")
+    }
+
+    /// A key from the on-screen game keys: pressed straight into the game, no waiting.
+    func sendVirtualKey(_ code: Int, pressed: Bool) {
+        forwardKey("k(\(code),\(pressed),true)")
+    }
+
+    /// Keys go to the locked frame while locked, otherwise to the frame the user last clicked
+    /// (if it's in the view on screen), otherwise to Panes itself.
+    private func forwardKey(_ call: String) {
         if model.isPointerLocked {
             flushMovement()
             callLockedFrame(call)
         } else {
-            // The frame the user last clicked, if it's in the view on screen; else Panes itself.
             let target = frontWebView
             let frame = keyWebView === target ? keyFrame : nil
             target.evaluateJavaScript("window.__ipl&&window.__ipl.\(call)", in: frame, in: .page, completionHandler: nil)

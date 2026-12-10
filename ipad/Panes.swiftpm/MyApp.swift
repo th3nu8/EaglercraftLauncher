@@ -24,6 +24,37 @@ struct PanesApp: App {
     }
 }
 
+// MARK: - On-screen game keys
+
+enum GameKeysMode: String, CaseIterable, Identifiable {
+    case off, whileLocked, always
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .off: return "Off"
+        case .whileLocked: return "While Cursor Is Locked"
+        case .always: return "Always"
+        }
+    }
+}
+
+struct GameKey: Identifiable {
+    let label: String
+    let hid: Int        // USB HID usage code
+    var width: CGFloat = 1
+    var id: Int { hid }
+}
+
+/// The left half of a keyboard, for the hand that isn't on the mouse.
+enum GameKeyLayout {
+    static let rows: [[GameKey]] = [
+        [GameKey(label: "1", hid: 0x1E), GameKey(label: "2", hid: 0x1F), GameKey(label: "3", hid: 0x20), GameKey(label: "Tab", hid: 0x2B)],
+        [GameKey(label: "Q", hid: 0x14), GameKey(label: "W", hid: 0x1A), GameKey(label: "E", hid: 0x08), GameKey(label: "R", hid: 0x15)],
+        [GameKey(label: "A", hid: 0x04), GameKey(label: "S", hid: 0x16), GameKey(label: "D", hid: 0x07), GameKey(label: "F", hid: 0x09)],
+        [GameKey(label: "⇧", hid: 0xE1), GameKey(label: "Ctrl", hid: 0xE0), GameKey(label: "Space", hid: 0x2C, width: 2)],
+    ]
+}
+
 // MARK: - Model
 
 @MainActor
@@ -57,6 +88,9 @@ final class PanesModel: ObservableObject {
     @Published var invertScroll: Bool { didSet { defaults.set(invertScroll, forKey: Keys.invertScroll) } }
     @Published var server: String { didSet { defaults.set(server, forKey: Keys.server) } }
     @Published var keyboardFix: Bool { didSet { defaults.set(keyboardFix, forKey: Keys.keyboardFix) } }
+    @Published var gameKeysMode: GameKeysMode { didSet { defaults.set(gameKeysMode.rawValue, forKey: Keys.gameKeysMode) } }
+    @Published var gameKeysOnRight: Bool { didSet { defaults.set(gameKeysOnRight, forKey: Keys.gameKeysOnRight) } }
+    private var heldVirtualKeys = Set<Int>()
 
     weak var controller: PanesViewController?
 
@@ -68,6 +102,7 @@ final class PanesModel: ObservableObject {
         static let sensitivity = "panes.sensitivity", invertY = "panes.invertY"
         static let invertScroll = "panes.invertScroll", server = "panes.server"
         static let keyboardFix = "panes.keyboardFix"
+        static let gameKeysMode = "panes.gameKeysMode", gameKeysOnRight = "panes.gameKeysOnRight"
     }
 
     init() {
@@ -77,6 +112,8 @@ final class PanesModel: ObservableObject {
         invertScroll = d.object(forKey: Keys.invertScroll) as? Bool ?? false
         server = d.string(forKey: Keys.server) ?? Self.defaultServer
         keyboardFix = d.object(forKey: Keys.keyboardFix) as? Bool ?? true
+        gameKeysMode = GameKeysMode(rawValue: d.string(forKey: Keys.gameKeysMode) ?? "") ?? .whileLocked
+        gameKeysOnRight = d.object(forKey: Keys.gameKeysOnRight) as? Bool ?? false
     }
 
     /// https://<server>/panes/ — the server's Panes start page. A full URL is used as-is.
@@ -87,6 +124,24 @@ final class PanesModel: ObservableObject {
         while s.hasSuffix("/") { s.removeLast() }
         guard !s.contains(" "), let url = URL(string: "https://\(s)/panes/"), url.host != nil else { return nil }
         return url
+    }
+
+    // MARK: On-screen game keys
+
+    var showGameKeys: Bool {
+        gameKeysMode == .always || (gameKeysMode == .whileLocked && isPointerLocked)
+    }
+
+    func virtualKey(_ code: Int, down: Bool) {
+        if down { guard heldVirtualKeys.insert(code).inserted else { return } }
+        else { guard heldVirtualKeys.remove(code) != nil else { return } }
+        controller?.sendVirtualKey(code, pressed: down)
+    }
+
+    /// Lets go of every on-screen key (when the pad disappears mid-press).
+    func releaseVirtualKeys() {
+        for code in heldVirtualKeys { controller?.sendVirtualKey(code, pressed: false) }
+        heldVirtualKeys.removeAll()
     }
 
     // MARK: Commands
@@ -157,6 +212,14 @@ struct PanesRootView: View {
                 StatusBanners(model: model)
             }
         }
+        .overlay(alignment: model.gameKeysOnRight ? .bottomTrailing : .bottomLeading) {
+            if model.showGameKeys {
+                GameKeysPad(model: model)
+                    .padding(model.gameKeysOnRight ? .trailing : .leading, 18)
+                    .padding(.bottom, 18)
+                    .transition(.opacity)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if model.isPointerLocked {
                 EmergencyUnlockButton { model.unlock() }
@@ -219,6 +282,61 @@ struct LoadErrorView: View {
 }
 
 // MARK: - Overlays
+
+/// Touch keys you can hold, several at once (W + Shift + Space), pressed straight into the game.
+struct GameKeysPad: View {
+    @ObservedObject var model: PanesModel
+    private let unit: CGFloat = 58
+    private let gap: CGFloat = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(GameKeyLayout.rows.indices, id: \.self) { row in
+                HStack(spacing: gap) {
+                    ForEach(GameKeyLayout.rows[row]) { key in
+                        GameKeyButton(key: key, model: model,
+                                      size: CGSize(width: unit * key.width + gap * (key.width - 1), height: unit))
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onDisappear { model.releaseVirtualKeys() }
+    }
+}
+
+struct GameKeyButton: View {
+    let key: GameKey
+    @ObservedObject var model: PanesModel
+    let size: CGSize
+    @State private var pressed = false
+
+    var body: some View {
+        Text(key.label)
+            .font(.system(size: key.label.count > 1 ? 15 : 20, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size.width, height: size.height)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(pressed ? Color.white.opacity(0.5) : Color.black.opacity(0.4)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(pressed ? 0.9 : 0.35), lineWidth: 1))
+            .scaleEffect(pressed ? 0.94 : 1)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !pressed { pressed = true; model.virtualKey(key.hid, down: true) }
+                    }
+                    .onEnded { _ in
+                        pressed = false
+                        model.virtualKey(key.hid, down: false)
+                    }
+            )
+            .sensoryFeedback(.impact(weight: .light), trigger: pressed) { _, now in now }
+            .accessibilityLabel(key.label == "⇧" ? "Shift" : key.label)
+    }
+}
 
 struct KeyMonitor: View {
     @ObservedObject var model: PanesModel
@@ -327,6 +445,17 @@ struct PanesSettingsView: View {
                     Text("Keyboard")
                 } footer: {
                     Text("Types your hardware keyboard into Panes when iPadOS doesn't pass it to the page (this happens inside Swift Playgrounds). Click a text box or game first. Paste (⌘V) isn't supported this way.")
+                }
+
+                Section {
+                    Picker("Show", selection: $model.gameKeysMode) {
+                        ForEach(GameKeysMode.allCases) { Text($0.name).tag($0) }
+                    }
+                    Toggle("Put Keys on the Right", isOn: $model.gameKeysOnRight)
+                } header: {
+                    Text("On-Screen Game Keys")
+                } footer: {
+                    Text("Touch keys for games (WASD, Space, Shift, Ctrl, Q E R F, 1 2 3, Tab). Hold several at once. Swift Playgrounds doesn't pass a hardware keyboard to apps, so use these in games and the on-screen keyboard for typing.")
                 }
 
                 Section("Mouse") {
