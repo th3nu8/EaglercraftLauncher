@@ -4,3 +4,6 @@ server/patreon.json
 server/mail.json
 __pycache__/
 *.pyc
+ipad/GameBrowser.xcodeproj/
+ipad/Generated/
+ipad/build/
