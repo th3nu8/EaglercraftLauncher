@@ -30,6 +30,7 @@ eaglercraft-launcher/
 │   ├── sync.js        ← cloud saves (world snapshot + sync)
 │   └── app.js         ← launcher logic (download, cache, launch, accounts)
 ├── versions/          ← put your Eaglercraft .html builds here
+├── ipad/              ← Game Browser: iPad app (Swift Playgrounds) with mouse lock for web games
 └── server/            ← cloud save server (runs on your own machine, NOT GitHub)
     ├── server.js
     ├── package.json
