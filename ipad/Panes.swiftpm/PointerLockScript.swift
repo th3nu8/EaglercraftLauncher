@@ -53,9 +53,10 @@ enum PointerLockScript {
     // MARK: - JavaScript polyfill
 
     static let polyfillSource = #"""
-(function () {
+(function iplMain() {
   'use strict';
   if (window.__ipl) { return; }
+  var SRC = '(' + iplMain + ')();';   // this whole script, to install into frames WebKit skips
 
   var mh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pointerLock;
   if (!mh) { return; }
@@ -229,9 +230,9 @@ enum PointerLockScript {
     post({ type: 'request', forced: true });
   }
 
-  window.addEventListener('message', function (e) {
+  function onMessage(e) {
     if (e.source && e.source === window.parent && e.source !== window && e.data && e.data.__iplForce === true) { force(); }
-  }, true);
+  }
 
   // ─────────────────── Synthetic mouse input ───────────────────
   function baseInit(button, dx, dy, detail) {
@@ -389,11 +390,10 @@ enum PointerLockScript {
     lastClaim = t;
     post({ type: 'focus' });
   }
-  document.addEventListener('focusin', function (e) {
+  function onFocusIn(e) {
     if (e.target && (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME')) { return; } // the child claims it
     claimKeyboard();
-  }, true);
-  window.addEventListener('focus', claimKeyboard, true);
+  }
 
   function keyTarget() {
     var ae = document.activeElement;
@@ -589,13 +589,69 @@ enum PointerLockScript {
       if (e.cancelable) { e.preventDefault(); }
     }
   }
-  Object.keys(MOUSE_T).concat(Object.keys(POINTER_T), Object.keys(KEY_T), ['touchend', 'beforeinput', 'input']).forEach(function (t) {
-    window.addEventListener(t, guard, { capture: true, passive: false });
+  function onPageHide() {
+    if (lockEl) { lockEl = null; post({ type: 'exit' }); }
+  }
+
+  // ─────────────── Listeners, and keeping them alive ───────────────
+  // document.open() (Panes' loader writes the whole desktop with it, and every game is written
+  // into its frame the same way) erases all listeners on the window and document. So the
+  // listeners are (re)attached right after every document.open().
+  var GUARD_TYPES = Object.keys(MOUSE_T).concat(Object.keys(POINTER_T), Object.keys(KEY_T), ['touchend', 'beforeinput', 'input']);
+  var CAP = { capture: true, passive: false };
+  function attachListeners() {
+    GUARD_TYPES.forEach(function (t) { window.removeEventListener(t, guard, CAP); window.addEventListener(t, guard, CAP); });
+    window.removeEventListener('message', onMessage, true); window.addEventListener('message', onMessage, true);
+    window.removeEventListener('pagehide', onPageHide, true); window.addEventListener('pagehide', onPageHide, true);
+    window.removeEventListener('focus', claimKeyboard, true); window.addEventListener('focus', claimKeyboard, true);
+    document.removeEventListener('focusin', onFocusIn, true); document.addEventListener('focusin', onFocusIn, true);
+  }
+  attachListeners();
+
+  var nativeOpen = Document.prototype.open;
+  define(Document.prototype, 'open', {
+    value: function () {
+      var r = nativeOpen.apply(this, arguments);
+      if (this === document) {
+        lockEl = null; requestedEl = null; buttons = 0;   // the old page is gone
+        attachListeners();
+      }
+      return r;
+    }
   });
 
-  window.addEventListener('pagehide', function () {
-    if (lockEl) { lockEl = null; post({ type: 'exit' }); }
-  }, true);
+  // Same-origin frames that a page creates and writes itself (about:blank games) may not get
+  // WebKit's user script, so install this script into them the moment the page touches them.
+  function installInto(win) {
+    try {
+      if (!win || win === window || win.__ipl) { return; }
+      void win.document;               // throws for cross-origin frames (they get the user script)
+      win.eval(SRC);
+    } catch (e) { /* cross-origin, or the frame forbids eval */ }
+  }
+  ['HTMLIFrameElement', 'HTMLFrameElement'].forEach(function (name) {
+    var proto = window[name] && window[name].prototype;
+    if (!proto) { return; }
+    var winD = Object.getOwnPropertyDescriptor(proto, 'contentWindow');
+    var docD = Object.getOwnPropertyDescriptor(proto, 'contentDocument');
+    if (!winD || !winD.get || !docD || !docD.get) { return; }
+    var getWin = winD.get, getDoc = docD.get;
+    define(proto, 'contentWindow', { get: function () { var w = getWin.call(this); installInto(w); return w; } });
+    define(proto, 'contentDocument', { get: function () { installInto(getWin.call(this)); return getDoc.call(this); } });
+  });
+  // Frames added without the page ever touching them get it as soon as they're in the document.
+  try {
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        Array.prototype.forEach.call(m.addedNodes, function (n) {
+          if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { try { installInto(n.contentWindow); } catch (e) {} }
+          else if (n.querySelectorAll) {
+            Array.prototype.forEach.call(n.querySelectorAll('iframe,frame'), function (f) { try { installInto(f.contentWindow); } catch (e) {} });
+          }
+        });
+      });
+    }).observe(document, { childList: true, subtree: true });
+  } catch (e) {}
 
   // ─────────────────── Install the API ───────────────────
   var EP = Element.prototype, DP = Document.prototype;
