@@ -1,19 +1,23 @@
-# Game Browser for iPad
+# Panes for iPad
 
-A small iPad browser (Swift Playgrounds app) that gives web games real mouse lock: it bridges
-iPadOS cursor lock (`prefersPointerLocked` + GameController `GCMouse`/`GCKeyboard`) to the web
-Pointer Lock API, so Panes games, three.js demos and cloud gaming get raw mouse look and
-drop-free WASD on an iPad with a mouse or trackpad.
+Panes as an iPad app (Swift Playgrounds). It opens `https://infoforscholars.com/panes/` full
+screen and gives Panes games real mouse lock: it bridges iPadOS cursor lock
+(`prefersPointerLocked` + GameController `GCMouse`) to the web Pointer Lock API, so games get raw
+mouse look on an iPad with a mouse or trackpad. The keyboard is WebKit's own, so typing works
+everywhere. Links to other sites open in Safari; pop-up tabs from Panes open on top with a close
+button.
 
-- `GameBrowser.swiftpm/` — the source (`MyApp.swift`, `GameBrowserViewController.swift`, `PointerLockScript.swift`)
-- `GameBrowser.swiftpm.zip` — the same package zipped; the `/getpanes` page links to it at
-  `/panesrepo/ipad/GameBrowser.swiftpm.zip`. Rebuild the zip after changing the source.
+- `Panes.swiftpm/` — the source (`MyApp.swift`, `PanesViewController.swift`, `PointerLockScript.swift`)
+- `Panes.swiftpm.zip` — the same package zipped; the `/getpanes` page links to it at
+  `/panesrepo/ipad/Panes.swiftpm.zip`. Rebuild the zip after changing the source.
 
 ## Install
 1. Install Swift Playgrounds from the App Store (iPadOS 17 or later).
-2. Download `GameBrowser.swiftpm.zip`, open it in Files to unzip it, then tap `GameBrowser.swiftpm`.
-3. Tap Run. Keep the app full screen (no Split View / Slide Over, window maximized), or iPadOS
-   won't lock the system cursor; mouse look still works but the cursor stays visible.
+2. Download `Panes.swiftpm.zip`, open it in Files to unzip it, then tap `Panes.swiftpm`.
+3. Tap Run.
 
-Esc, ⌘⇧L or the on-screen unlock button releases the cursor. Sensitivity, Invert Y, raw
-keyboard and desktop mode are in the toolbar's Gaming Controls popover.
+The small tab at the top centre (or ⌘,) opens settings: mouse sensitivity, Invert Y, Force Lock
+and the server address. Esc, ⌘⇧L or the on-screen unlock button releases the cursor.
+
+Inside Swift Playgrounds, iPadOS may refuse to hide and lock the system cursor (an orange banner
+says so). Mouse look still works then, but the loose cursor can hit the screen edges.

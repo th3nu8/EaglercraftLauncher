@@ -53,14 +53,14 @@ kbd{background:#2a3f53;border-radius:3px;padding:1px 6px;font-size:13px;color:#f
 
   <div class="card" id="ipad">
     <h2>On an iPad</h2>
-    <p style="margin:0 0 10px">Game Browser is a small iPad browser that locks the mouse for 3D games, so Panes and cloud gaming play with a real mouse and keyboard. It's a free Swift Playgrounds app.</p>
+    <p style="margin:0 0 10px">Get Panes as an iPad app, with real mouse lock for games when you use a mouse or trackpad. It's a free Swift Playgrounds app.</p>
     <ol>
       <li>Get <b>Swift Playgrounds</b> from the App Store.</li>
-      <li>Download Game Browser, then tap the zip in the Files app to unzip it.</li>
-      <li>Tap <b>GameBrowser.swiftpm</b> to open it in Swift Playgrounds, then tap <b>Run</b>. Keep the app full screen.</li>
+      <li>Download Panes for iPad, then tap the zip in the Files app to unzip it.</li>
+      <li>Tap <b>Panes.swiftpm</b> to open it in Swift Playgrounds, then tap <b>Run</b>.</li>
     </ol>
-    <a class="drag" id="ipadDl" href="/panesrepo/ipad/GameBrowser.swiftpm.zip" download="GameBrowser.swiftpm.zip" style="cursor:pointer">⬇ Download Game Browser</a>
-    <div class="hint">Needs iPadOS 17 or later and a mouse or trackpad. Press <kbd>Esc</kbd> to free the cursor.</div>
+    <a class="drag" id="ipadDl" href="/panesrepo/ipad/Panes.swiftpm.zip" download="Panes.swiftpm.zip" style="cursor:pointer">⬇ Download Panes for iPad</a>
+    <div class="hint">Needs iPadOS 17 or later. Press <kbd>Esc</kbd> to free the cursor in a game.</div>
   </div>
 
   <div class="card">
@@ -79,7 +79,7 @@ kbd{background:#2a3f53;border-radius:3px;padding:1px 6px;font-size:13px;color:#f
   var here = location.origin;
   // Off the Panes server (GitHub Pages, a local file) there's no /panesrepo/, so download from GitHub.
   if (!/^https?:/.test(location.protocol) || /github\.io$/.test(location.hostname))
-    document.getElementById('ipadDl').href = 'https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/ipad/GameBrowser.swiftpm.zip';
+    document.getElementById('ipadDl').href = 'https://raw.githubusercontent.com/th3nu8/EaglercraftLauncher/main/ipad/Panes.swiftpm.zip';
   if (!/^https?:/.test(location.protocol) || /github\.io$|^localhost$|^127\./.test(location.hostname) || here === 'https://infoforscholars.com') return;
   var a = document.getElementById('drag'), t = document.getElementById('code');
   var code = a.getAttribute('href').replace("S='https://infoforscholars.com'", "S='" + here + "'");

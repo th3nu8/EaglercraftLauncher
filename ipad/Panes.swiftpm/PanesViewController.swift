@@ -1,13 +1,15 @@
 //
-//  GameBrowserViewController.swift
-//  Game Browser — the UIKit half of the Pointer Lock bridge.
+//  PanesViewController.swift
+//  Panes for iPad — the UIKit half of the Pointer Lock bridge.
 //
-//  • Owns the WKWebView (desktop UA, inline media, element full screen, gamebrowser:// pages).
-//  • Overrides prefersPointerLocked and calls setNeedsUpdateOfPrefersPointerLocked() whenever
-//    the lock changes. PointerLockRouter makes SwiftUI's root hosting controller defer to us.
-//  • Reads raw mouse deltas/buttons/scroll from GCMouse and raw keys from GCKeyboard, batches
-//    movement once per display frame, and forwards everything to the locked frame's polyfill.
-//  • Esc (GCKeyboard, UIKeyCommand and pressesBegan) or ⌘⇧L releases the lock everywhere.
+//  • Shows Panes (https://<server>/panes/) full screen in a WKWebView with a desktop Safari UA.
+//    Pop-up tabs Panes opens (window.open) appear on top with a close button; links to other
+//    sites open in Safari, so the app only ever shows Panes.
+//  • Overrides prefersPointerLocked and calls setNeedsUpdateOfPrefersPointerLocked() whenever the
+//    lock changes. PointerLockRouter makes SwiftUI's root hosting controller defer to us.
+//  • Reads raw mouse deltas, buttons and scroll from GCMouse, batches movement once per display
+//    frame and forwards it to the locked frame. The keyboard stays native (WebKit), and GCKeyboard
+//    only watches for Esc / ⌘⇧L so the lock can always be released.
 //
 
 import UIKit
@@ -17,35 +19,35 @@ import SwiftUI
 
 // MARK: - SwiftUI wrapper
 
-struct GameBrowserView: UIViewControllerRepresentable {
-    let model: BrowserModel
+struct PanesWebView: UIViewControllerRepresentable {
+    let model: PanesModel
 
-    func makeUIViewController(context: Context) -> GameBrowserViewController {
-        GameBrowserViewController(model: model)
+    func makeUIViewController(context: Context) -> PanesViewController {
+        PanesViewController(model: model)
     }
 
-    func updateUIViewController(_ controller: GameBrowserViewController, context: Context) {}
+    func updateUIViewController(_ controller: PanesViewController, context: Context) {}
 }
 
 // MARK: - Controller
 
-final class GameBrowserViewController: UIViewController {
+final class PanesViewController: UIViewController {
 
-    let model: BrowserModel
+    let model: PanesModel
     private(set) var webView: WKWebView!
-
-    private let schemeHandler = GameBrowserSchemeHandler()
+    private var popups: [PopupContainer] = []     // window.open tabs, newest last
     private var observations: [NSKeyValueObservation] = []
 
     // Lock bookkeeping
-    private var lockedFrame: WKFrameInfo?     // frame that owns the lock (nil = main frame)
-    private var lockedFrameID: String?        // polyfill's per-frame id
-    private var pendingForce = false          // a "Force Lock" is waiting for the page to answer
+    private weak var lockedWebView: WKWebView?   // web view that owns the lock
+    private var lockedFrame: WKFrameInfo?        // frame that owns the lock (nil = main frame)
+    private var lockedFrameID: String?           // polyfill's per-frame id
+    private var pendingForce = false             // a "Force Lock" is waiting for the page to answer
     private var forceGeneration = 0
     private var lockCheckTask: Task<Void, Never>?
     private var lastShortcutTime: CFTimeInterval = 0
 
-    // Raw input
+    // Raw mouse input
     private var pendingDX: Double = 0
     private var pendingDY: Double = 0
     private var displayLink: CADisplayLink?
@@ -54,37 +56,33 @@ final class GameBrowserViewController: UIViewController {
     /// GCMouse scroll units → DOM wheel pixels. Tune if wheel zoom/weapon-switch feels off.
     private static let wheelPixelsPerUnit: Double = 25
 
-    /// USB HID usages we care about on the Swift side.
+    /// USB HID usages watched for the release shortcuts.
     private enum HID {
         static let escape = 0x29, l = 0x0F
         static let leftShift = 0xE1, rightShift = 0xE5, leftGUI = 0xE3, rightGUI = 0xE7
     }
 
-    init(model: BrowserModel) {
+    init(model: PanesModel) {
         self.model = model
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The web view the user is looking at (top pop-up, or Panes itself).
+    private var frontWebView: WKWebView { popups.last?.webView ?? webView }
+
     // MARK: Lifecycle
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor(red: 0.106, green: 0.106, blue: 0.106, alpha: 1)
         model.controller = self
 
-        webView = makeWebView()
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: view.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        webView = makeWebView(configuration: makeConfiguration())
+        pin(webView, in: view)
 
-        observeWebView()
+        observations = [watch(\.isLoading), watch(\.estimatedProgress)]
         observeInputDevices()
 
         let nc = NotificationCenter.default
@@ -93,99 +91,127 @@ final class GameBrowserViewController: UIViewController {
         nc.addObserver(self, selector: #selector(pointerLockStateDidChange(_:)),
                        name: UIPointerLockState.didChangeNotification, object: nil)
 
-        if let home = URL(string: Bookmark.home.url) { load(home) }
+        loadPanes()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         routePointerLock()
-        _ = webView.becomeFirstResponder()
+        focusWebContent()
     }
 
-    // MARK: Web view setup
+    // MARK: Web views
 
-    private func makeWebView() -> WKWebView {
+    private func makeConfiguration() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true                 // no forced full-screen video player
         config.mediaTypesRequiringUserActionForPlayback = []    // game audio/video can start freely
         config.allowsPictureInPictureMediaPlayback = true
         config.preferences.isElementFullscreenEnabled = true    // element.requestFullscreen()
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        config.defaultWebpagePreferences.preferredContentMode = model.desktopMode ? .desktop : .recommended
-        config.setURLSchemeHandler(schemeHandler, forURLScheme: GameBrowserSchemeHandler.scheme)
-
+        config.defaultWebpagePreferences.preferredContentMode = .desktop
         let ucc = config.userContentController
         ucc.add(ScriptMessageProxy(owner: self), contentWorld: .page, name: PointerLockScript.messageHandlerName)
-        ucc.addUserScript(PointerLockScript.userScript(rawKeyboard: model.rawKeyboard,
-                                                       desktopMode: model.desktopMode))
+        ucc.addUserScript(PointerLockScript.userScript())
+        return config
+    }
 
-        let wv = WKWebView(frame: .zero, configuration: config)
-        wv.customUserAgent = model.desktopMode ? PointerLockScript.desktopUserAgent : nil
+    /// Pop-ups reuse the configuration WebKit hands us, which already carries the polyfill
+    /// and message handler, so pointer lock works in them too.
+    private func makeWebView(configuration: WKWebViewConfiguration) -> WKWebView {
+        let wv = WKWebView(frame: .zero, configuration: configuration)
+        wv.customUserAgent = PointerLockScript.desktopUserAgent
         wv.navigationDelegate = self
         wv.uiDelegate = self
-        wv.allowsBackForwardNavigationGestures = true
         wv.isOpaque = false
-        wv.backgroundColor = .black
-        wv.scrollView.backgroundColor = .black
-        wv.scrollView.contentInsetAdjustmentBehavior = .never   // games get every pixel
+        wv.backgroundColor = view.backgroundColor
+        wv.scrollView.backgroundColor = view.backgroundColor
+        wv.scrollView.contentInsetAdjustmentBehavior = .never   // Panes gets every pixel
+        wv.scrollView.bounces = false
         if #available(iOS 16.4, *) { wv.isInspectable = true } // debug from Safari on a Mac
         return wv
     }
 
-    /// Called by the model when Raw Keyboard or Desktop Mode changes.
-    func scriptSettingsChanged() {
-        guard let webView else { return }
-        let ucc = webView.configuration.userContentController
-        ucc.removeAllUserScripts()
-        ucc.addUserScript(PointerLockScript.userScript(rawKeyboard: model.rawKeyboard,
-                                                       desktopMode: model.desktopMode))
-        webView.customUserAgent = model.desktopMode ? PointerLockScript.desktopUserAgent : nil
-        // Push the keyboard mode into the live page right away (desktop mode needs a reload).
-        let js = "window.__ipl&&window.__ipl.cfg({rawKeyboard:\(model.rawKeyboard)})"
-        webView.evaluateJavaScript(js, in: nil, in: .page, completionHandler: nil)
-        if lockedFrame != nil {
-            webView.evaluateJavaScript(js, in: lockedFrame, in: .page, completionHandler: nil)
-        }
+    private func pin(_ child: UIView, in parent: UIView) {
+        child.translatesAutoresizingMaskIntoConstraints = false
+        parent.addSubview(child)
+        NSLayoutConstraint.activate([
+            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+            child.topAnchor.constraint(equalTo: parent.topAnchor),
+            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+        ])
     }
 
-    // MARK: Navigation commands (used by the SwiftUI toolbar)
+    /// Hardware keys go to whichever responder is first; make sure that's the page.
+    private func focusWebContent() {
+        guard presentedViewController == nil else { return }
+        _ = frontWebView.becomeFirstResponder()
+    }
 
-    func load(_ url: URL) {
-        model.errorMessage = nil
+    // MARK: Commands (used by SwiftUI)
+
+    func loadPanes() {
+        model.loadError = nil
+        guard let url = model.panesURL else {
+            model.loadError = "That server address isn't valid."
+            return
+        }
+        closeAllPopups()
         webView.load(URLRequest(url: url))
     }
-    func goBack() { webView.goBack() }
-    func goForward() { webView.goForward() }
-    func reload() { webView.reload() }
-    func stopLoading() { webView.stopLoading() }
 
-    private func observeWebView() {
-        observations = [
-            watch(\.url), watch(\.title), watch(\.canGoBack),
-            watch(\.canGoForward), watch(\.isLoading), watch(\.estimatedProgress),
-        ]
-        syncNavigationState()
+    func reload() {
+        model.loadError = nil
+        if webView.url == nil { loadPanes() } else { webView.reload() }
     }
 
     private func watch<Value>(_ keyPath: KeyPath<WKWebView, Value>) -> NSKeyValueObservation {
         webView.observe(keyPath, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.syncNavigationState() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.model.isLoading = self.webView.isLoading
+                self.model.progress = self.webView.estimatedProgress
+            }
         }
     }
 
-    private func syncNavigationState() {
-        model.currentURL = webView.url
-        model.pageTitle = webView.title ?? ""
-        model.canGoBack = webView.canGoBack
-        model.canGoForward = webView.canGoForward
-        model.isLoading = webView.isLoading
-        model.progress = webView.estimatedProgress
-        if !model.isEditingAddress { model.refreshAddressText() }
+    // MARK: Pop-up tabs
+
+    private func openPopup(configuration: WKWebViewConfiguration) -> WKWebView {
+        let popupView = makeWebView(configuration: configuration)
+        let container = PopupContainer(webView: popupView) { [weak self, weak popupView] in
+            guard let self, let popupView else { return }
+            self.closePopup(popupView)
+        }
+        container.alpha = 0
+        pin(container, in: view)
+        popups.append(container)
+        container.setChromeHidden(model.isPointerLocked)
+        UIView.animate(withDuration: 0.2) { container.alpha = 1 }
+        Task { @MainActor [weak self] in self?.focusWebContent() }
+        return popupView
+    }
+
+    private func closePopup(_ popupView: WKWebView) {
+        guard let index = popups.firstIndex(where: { $0.webView === popupView }) else { return }
+        if lockedWebView === popupView { unlock(userInitiated: true) }
+        let container = popups.remove(at: index)
+        UIView.animate(withDuration: 0.2, animations: { container.alpha = 0 }) { _ in
+            container.webView.stopLoading()
+            container.removeFromSuperview()
+        }
+        focusWebContent()
+    }
+
+    private func closeAllPopups() {
+        popups.forEach { $0.removeFromSuperview() }
+        popups.removeAll()
     }
 
     // MARK: - Native pointer lock
 
-    /// iPadOS asks this when deciding whether to hide + lock the system cursor.
+    /// iPadOS asks this when deciding whether to hide and lock the system cursor.
     override var prefersPointerLocked: Bool { model.isPointerLocked }
 
     /// SwiftUI's root UIHostingController doesn't know about us, so make every root controller
@@ -212,7 +238,7 @@ final class GameBrowserViewController: UIViewController {
         refreshSystemLockState()
     }
 
-    /// iPadOS only grants the lock to a full-screen, frontmost scene. If it refused, keep
+    /// iPadOS only grants the lock to a full-screen, frontmost app. If it refused, keep
     /// "soft lock" running (GCMouse deltas still drive the game) and tell the user why.
     private func scheduleSystemLockCheck() {
         lockCheckTask?.cancel()
@@ -233,12 +259,13 @@ final class GameBrowserViewController: UIViewController {
             if notifyPage { callLockedFrame("native(true,false)") }
             startDisplayLink()
             setPageInteraction(enabled: false)
-            _ = webView.becomeFirstResponder()
+            focusWebContent()
             model.flashLockHint()
             scheduleSystemLockCheck()
         } else {
             stopDisplayLink()
             if notifyPage { callLockedFrame("native(false,\(userInitiated))") }
+            lockedWebView = nil
             lockedFrame = nil
             lockedFrameID = nil
             pendingDX = 0; pendingDY = 0
@@ -247,15 +274,17 @@ final class GameBrowserViewController: UIViewController {
             model.showSoftLockWarning = false
             setPageInteraction(enabled: true)
         }
+        popups.forEach { $0.setChromeHidden(locked) }
         updatePointerLockPreference()
     }
 
-    /// While locked, stop the page from scrolling/zooming/swiping under the game.
+    /// While locked, stop the page from scrolling/zooming under the game.
     private func setPageInteraction(enabled: Bool) {
-        webView.scrollView.isScrollEnabled = enabled
-        webView.scrollView.pinchGestureRecognizer?.isEnabled = enabled
-        webView.allowsBackForwardNavigationGestures = enabled
-        webView.allowsLinkPreview = enabled
+        for wv in [webView!] + popups.map(\.webView) {
+            wv.scrollView.isScrollEnabled = enabled
+            wv.scrollView.pinchGestureRecognizer?.isEnabled = enabled
+            wv.allowsLinkPreview = enabled
+        }
     }
 
     // MARK: Lock requests from JavaScript
@@ -263,12 +292,13 @@ final class GameBrowserViewController: UIViewController {
     fileprivate func handleScriptMessage(_ message: WKScriptMessage) {
         guard message.name == PointerLockScript.messageHandlerName,
               let body = message.body as? [String: Any],
-              let type = body["type"] as? String else { return }
+              let type = body["type"] as? String,
+              let sender = message.frameInfo.webView ?? message.webView else { return }
         let frameID = body["fid"] as? String ?? ""
 
         switch type {
         case "request":
-            handleLockRequest(frame: message.frameInfo, frameID: frameID,
+            handleLockRequest(webView: sender, frame: message.frameInfo, frameID: frameID,
                               forced: body["forced"] as? Bool ?? false)
         case "exit":
             if model.isPointerLocked, frameID == lockedFrameID {
@@ -279,54 +309,59 @@ final class GameBrowserViewController: UIViewController {
         }
     }
 
-    private func handleLockRequest(frame: WKFrameInfo, frameID: String, forced: Bool) {
+    private func handleLockRequest(webView sender: WKWebView, frame: WKFrameInfo, frameID: String, forced: Bool) {
         if forced {
-            guard pendingForce else { deny(frame); return } // pages can't fake a forced lock
+            guard pendingForce else { deny(sender, frame); return } // pages can't fake a forced lock
             pendingForce = false
         }
-        guard view.window != nil, UIApplication.shared.applicationState == .active else {
-            deny(frame); return
+        guard view.window != nil, UIApplication.shared.applicationState == .active,
+              sender === frontWebView else {
+            deny(sender, frame); return
         }
         if model.isPointerLocked {
             // Already locked: hand the lock to the new element/frame without a native round trip.
             if lockedFrameID != frameID { callLockedFrame("native(false,false)") }
+            lockedWebView = sender
             lockedFrame = frame
             lockedFrameID = frameID
             callLockedFrame("native(true,false)")
             return
         }
+        lockedWebView = sender
         lockedFrame = frame
         lockedFrameID = frameID
         setLocked(true)
     }
 
-    private func deny(_ frame: WKFrameInfo) {
-        webView.evaluateJavaScript("window.__ipl&&window.__ipl.native(false,false)",
-                                   in: frame, in: .page, completionHandler: nil)
+    private func deny(_ sender: WKWebView, _ frame: WKFrameInfo) {
+        sender.evaluateJavaScript("window.__ipl&&window.__ipl.native(false,false)",
+                                  in: frame, in: .page, completionHandler: nil)
     }
 
     /// Runs a polyfill call in the frame that owns the lock.
     private func callLockedFrame(_ call: String) {
-        webView.evaluateJavaScript("window.__ipl&&window.__ipl.\(call)",
-                                   in: lockedFrame, in: .page, completionHandler: nil)
+        (lockedWebView ?? frontWebView).evaluateJavaScript("window.__ipl&&window.__ipl.\(call)",
+                                                           in: lockedFrame, in: .page, completionHandler: nil)
     }
 
-    // MARK: Lock commands (toolbar, settings, shortcuts)
+    // MARK: Lock commands (settings, shortcuts)
 
     /// "Force Lock Cursor": asks the page to lock whatever is under the screen centre.
     func forceLock() {
         guard !model.isPointerLocked else { return }
+        let target = frontWebView
         pendingForce = true
         forceGeneration += 1
         let generation = forceGeneration
-        webView.evaluateJavaScript("window.__ipl&&window.__ipl.force()", in: nil, in: .page, completionHandler: nil)
+        target.evaluateJavaScript("window.__ipl&&window.__ipl.force()", in: nil, in: .page, completionHandler: nil)
 
-        // If the page never answers (no polyfill, crashed content…), lock natively anyway.
+        // If the page never answers (still loading, crashed content…), lock natively anyway.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard let self, self.pendingForce, self.forceGeneration == generation,
                   !self.model.isPointerLocked else { return }
             self.pendingForce = false
+            self.lockedWebView = target
             self.lockedFrame = nil
             self.lockedFrameID = nil
             self.setLocked(true, notifyPage: false)
@@ -348,7 +383,7 @@ final class GameBrowserViewController: UIViewController {
         if model.isPointerLocked { unlock(userInitiated: true) } // like a browser losing focus
     }
 
-    // MARK: - GameController: mouse & keyboard
+    // MARK: - GameController: mouse & release keys
 
     private func observeInputDevices() {
         let nc = NotificationCenter.default
@@ -411,6 +446,8 @@ final class GameBrowserViewController: UIViewController {
         }
     }
 
+    /// The keyboard itself stays native (WebKit). GameController only watches for the release
+    /// keys, because they must work even if the page swallows key presses.
     private func attachKeyboard(_ keyboard: GCKeyboard) {
         keyboard.handlerQueue = .main
         keyboard.keyboardInput?.keyChangedHandler = { [weak self] _, _, keyCode, pressed in
@@ -472,7 +509,7 @@ final class GameBrowserViewController: UIViewController {
         displayLink = nil
     }
 
-    // MARK: Keyboard forwarding
+    // MARK: Release keys
 
     private func handleHardwareKey(_ code: Int, pressed: Bool) {
         if pressed { heldKeys.insert(code) } else { heldKeys.remove(code) }
@@ -481,27 +518,21 @@ final class GameBrowserViewController: UIViewController {
         let shift = heldKeys.contains(HID.leftShift) || heldKeys.contains(HID.rightShift)
         if pressed, code == HID.l, command, shift {
             toggleLockShortcut()
-            return
+        } else if pressed, code == HID.escape, model.isPointerLocked {
+            unlock()
         }
-
-        guard model.isPointerLocked else { return } // unlocked: WebKit delivers keys natively
-        if code == HID.escape {
-            if pressed { unlock() }                  // Esc never reaches the page while locked
-            return
-        }
-        guard model.rawKeyboard else { return }
-        flushMovement()
-        callLockedFrame("k(\(code),\(pressed))")
     }
 
     override var canBecomeFirstResponder: Bool { true }
 
     /// Key commands are matched before web content sees the key. Esc is only claimed while
-    /// locked, so games still get Esc for their own menus when the cursor is free.
+    /// locked, so Panes and its games still get Esc when the cursor is free.
     override var keyCommands: [UIKeyCommand]? {
         let toggle = UIKeyCommand(title: "Lock / Unlock Cursor", action: #selector(toggleLockShortcut),
                                   input: "l", modifierFlags: [.command, .shift])
         toggle.wantsPriorityOverSystemBehavior = true
+        let settings = UIKeyCommand(title: "Panes Settings", action: #selector(settingsKeyCommand),
+                                    input: ",", modifierFlags: .command)
 
         if model.isPointerLocked {
             let escape = UIKeyCommand(title: "Release Cursor", action: #selector(escapeKeyCommand),
@@ -509,11 +540,9 @@ final class GameBrowserViewController: UIViewController {
             escape.wantsPriorityOverSystemBehavior = true
             return [escape, toggle]
         }
-        return [
-            toggle,
-            UIKeyCommand(title: "Reload", action: #selector(reloadKeyCommand), input: "r", modifierFlags: .command),
-            UIKeyCommand(title: "Open Location", action: #selector(focusAddressKeyCommand), input: "l", modifierFlags: .command),
-        ]
+        return [toggle, settings,
+                UIKeyCommand(title: "Reload Panes", action: #selector(reloadKeyCommand),
+                             input: "r", modifierFlags: [.command, .shift])]
     }
 
     /// GCKeyboard and UIKeyCommand can both see the same ⌘⇧L press; act on it once.
@@ -528,9 +557,9 @@ final class GameBrowserViewController: UIViewController {
         if model.isPointerLocked { unlock() }
     }
 
-    @objc private func reloadKeyCommand() { webView.reload() }
+    @objc private func reloadKeyCommand() { reload() }
 
-    @objc private func focusAddressKeyCommand() { model.focusAddressRequest += 1 }
+    @objc private func settingsKeyCommand() { model.showSettings = true }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if model.isPointerLocked, presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
@@ -551,17 +580,27 @@ final class GameBrowserViewController: UIViewController {
 
 // MARK: - WKNavigationDelegate
 
-extension GameBrowserViewController: WKNavigationDelegate {
+extension PanesViewController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
-        preferences.preferredContentMode = model.desktopMode ? .desktop : .recommended
+        preferences.preferredContentMode = .desktop
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
+            return (.allow, preferences)
+        }
 
-        // Hand mailto:, tel:, App Store links etc. to the system.
-        let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "javascript",
-                                       GameBrowserSchemeHandler.scheme]
-        if let url = navigationAction.request.url, let scheme = url.scheme?.lowercased(),
-           !webSchemes.contains(scheme) {
+        // mailto:, tel:, App Store links etc. go to the system.
+        if !["http", "https", "about", "data", "blob", "javascript"].contains(scheme) {
+            _ = await UIApplication.shared.open(url)
+            return (.cancel, preferences)
+        }
+
+        // The app is only Panes: a top-level page on another site opens in Safari instead of
+        // replacing Panes. Iframes (games, Gleam) and pop-up tabs can load anything.
+        let isMainPanesPage = webView === self.webView && navigationAction.targetFrame?.isMainFrame == true
+        if isMainPanesPage, scheme == "http" || scheme == "https",
+           let host = url.host?.lowercased(), let panesHost = model.panesURL?.host?.lowercased(),
+           host != panesHost {
             _ = await UIApplication.shared.open(url)
             return (.cancel, preferences)
         }
@@ -569,40 +608,49 @@ extension GameBrowserViewController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        model.errorMessage = nil
-        if model.isPointerLocked { setLocked(false, notifyPage: false) } // the locking page is leaving
+        if webView === self.webView { model.loadError = nil }
+        // The page that held the lock is going away.
+        if model.isPointerLocked, webView === lockedWebView { setLocked(false, notifyPage: false) }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === frontWebView { focusWebContent() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        report(error)
+        report(error, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        report(error)
+        report(error, in: webView)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if model.isPointerLocked { setLocked(false, notifyPage: false) }
+        if model.isPointerLocked, webView === lockedWebView { setLocked(false, notifyPage: false) }
         webView.reload()
     }
 
-    private func report(_ error: Error) {
+    private func report(_ error: Error, in webView: WKWebView) {
+        guard webView === self.webView else { return }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
         if ns.domain == "WebKitErrorDomain", ns.code == 102 { return } // load interrupted by policy
-        model.errorMessage = error.localizedDescription
+        model.loadError = error.localizedDescription
     }
 }
 
 // MARK: - WKUIDelegate
 
-extension GameBrowserViewController: WKUIDelegate {
+extension PanesViewController: WKUIDelegate {
 
-    /// target="_blank" / window.open → open in this tab.
+    /// window.open / target="_blank" from Panes → a pop-up tab over Panes with a close button.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
-        return nil
+        openPopup(configuration: configuration)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        closePopup(webView)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -620,7 +668,7 @@ extension GameBrowserViewController: WKUIDelegate {
         await showDialog(message: prompt, frame: frame, cancellable: true, textField: defaultText ?? "")
     }
 
-    /// Microphone/camera for in-game voice chat: let iPadOS ask the user.
+    /// Microphone/camera for Concord voice and in-game chat: let iPadOS ask the user.
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
         .prompt
@@ -632,9 +680,8 @@ extension GameBrowserViewController: WKUIDelegate {
         if model.isPointerLocked { unlock(userInitiated: true) } // the user needs the cursor
         guard let presenter = topPresenter() else { return cancellable ? nil : "" }
 
-        return await withCheckedContinuation { continuation in
-            let host = frame.securityOrigin.host
-            let alert = UIAlertController(title: host.isEmpty ? nil : host, message: message, preferredStyle: .alert)
+        let result: String? = await withCheckedContinuation { continuation in
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
             if let textField {
                 alert.addTextField { $0.text = textField }
             }
@@ -648,6 +695,56 @@ extension GameBrowserViewController: WKUIDelegate {
             })
             presenter.present(alert, animated: true)
         }
+        focusWebContent()
+        return result
+    }
+}
+
+// MARK: - Pop-up container
+
+/// A window.open tab shown over Panes, with a close button (hidden while the cursor is locked).
+private final class PopupContainer: UIView {
+    let webView: WKWebView
+    private let closeButton = UIButton(type: .system)
+    private let onClose: () -> Void
+
+    init(webView: WKWebView, onClose: @escaping () -> Void) {
+        self.webView = webView
+        self.onClose = onClose
+        super.init(frame: .zero)
+        backgroundColor = webView.backgroundColor
+
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(webView)
+
+        var config = UIButton.Configuration.filled()
+        config.image = UIImage(systemName: "xmark")
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
+        config.baseForegroundColor = .white
+        closeButton.configuration = config
+        closeButton.accessibilityLabel = "Close tab"
+        closeButton.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(closeButton)
+
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            webView.topAnchor.constraint(equalTo: topAnchor),
+            webView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            closeButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
+            closeButton.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 10),
+            closeButton.widthAnchor.constraint(equalToConstant: 40),
+            closeButton.heightAnchor.constraint(equalToConstant: 40),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setChromeHidden(_ hidden: Bool) {
+        UIView.animate(withDuration: 0.2) { self.closeButton.alpha = hidden ? 0 : 0.85 }
+        closeButton.isUserInteractionEnabled = !hidden
     }
 }
 
@@ -655,9 +752,9 @@ extension GameBrowserViewController: WKUIDelegate {
 
 /// WKUserContentController retains its handlers strongly; this breaks the retain cycle.
 private final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
-    weak var owner: GameBrowserViewController?
+    weak var owner: PanesViewController?
 
-    init(owner: GameBrowserViewController) { self.owner = owner }
+    init(owner: PanesViewController) { self.owner = owner }
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {

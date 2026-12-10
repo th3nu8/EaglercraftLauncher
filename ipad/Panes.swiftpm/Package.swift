@@ -9,18 +9,18 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "Game Browser",
+    name: "Panes",
     platforms: [
         .iOS("17.0")
     ],
     products: [
         .iOSApplication(
-            name: "Game Browser",
+            name: "Panes",
             targets: ["AppModule"],
-            bundleIdentifier: "com.noobsystems.gamebrowser",
+            bundleIdentifier: "com.noobsystems.panes",
             displayVersion: "1.0",
             bundleVersion: "1",
-            appIcon: .placeholder(icon: .gamepad),
+            appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [
                 .pad,
