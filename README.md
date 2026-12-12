@@ -297,8 +297,14 @@ setup script) checks a join ticket on every login. Panes fetches one from `/api/
 Eaglercraft (`name.expiry.HMAC-SHA256`, valid a day, signed with `DATA_DIR/mc-ticket.secret`, which the setup
 script copies to the plugin) and the page adds it to the server address (`/mc?t=…`, hidden in the server list).
 nginx moves it into the `Authorization` header and keeps it out of the logs. No ticket, a forged or expired one,
-or a username other than the ticket's Panes name, and the player is turned away. So players can only join
-from Panes while signed in.
+or a username other than the ticket's Panes name, and the player is turned away.
+
+Players can also join from any other Eaglercraft 1.8 client at `wss://<your domain>/mc`. With no ticket, PanesAuth turns
+on EaglerXServer's password screen (`enable_authentication_events`, set by the setup script): the client asks for the
+Panes password of the name they're joining with, and the Panes server checks it (`POST /api/mc/password`, which needs
+the ticket secret). If no Panes account has that name and sign-ups are open, the password they type makes a new Panes
+account with it (6+ characters), which then works in Panes too. Wrong passwords are limited to 20 tries per name and per
+IP every 10 minutes. A Panes name longer than 16 characters is joined with its first 16.
 
 Land claims come from [GriefPrevention3D](https://github.com/castledking/GriefPrevention3D) (a 1.8.8-capable
 GriefPrevention fork; the setup script downloads a pinned, checksum-checked version into `paper/plugins`). Players

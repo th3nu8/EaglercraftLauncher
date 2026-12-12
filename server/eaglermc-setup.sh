@@ -16,7 +16,7 @@
 #
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
-# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks)   ACCEPT_EULA=1 (skip the EULA question)
+# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks), PANES_PORT=3100 (Panes server)   ACCEPT_EULA=1 (skip the EULA question)
 set -e
 DIR=/opt/eaglermc
 # keep the memory chosen on an earlier run unless MC_RAM is given
@@ -120,6 +120,8 @@ fi
 mkdir -p "$DIR/proxy/plugins/PanesAuth"
 cp "$PANES_DATA/mc-ticket.secret" "$DIR/proxy/plugins/PanesAuth/secret"
 chmod 600 "$DIR/proxy/plugins/PanesAuth/secret"
+# where PanesAuth checks passwords for players joining from other Eaglercraft clients (the Panes server)
+echo "http://127.0.0.1:${PANES_PORT:-3100}" > "$DIR/proxy/plugins/PanesAuth/panes-url"
 
 if [ ! -f "$DIR/proxy/config.yml" ]; then
 cat > "$DIR/proxy/config.yml" <<'YML'
@@ -239,6 +241,11 @@ for f in $FILES; do
 done
 grep -Rqs "inject_address.*127.0.0.1:25577" "$CONF" || echo "WARNING: couldn't set inject_address in $CONF; set it to 127.0.0.1:25577 by hand."
 grep -RqsE "forward_ip[\"']?[[:space:]]*[:=][[:space:]]*true" "$CONF" || echo "WARNING: couldn't turn on forward_ip in $CONF; turn it on by hand (header X-Real-IP)."
+# password sign-in for players not coming from Mist (PanesAuth handles EaglerXServer's authentication events)
+for f in $(grep -Rls "enable_authentication_events" "$CONF" 2>/dev/null); do
+  sed -i -E "s/(enable_authentication_events[\"']?[[:space:]]*[:=][[:space:]]*)false/\1true/" "$f"
+done
+grep -RqsE "enable_authentication_events[\"']?[[:space:]]*[:=][[:space:]]*true" "$CONF" || echo "WARNING: couldn't turn on enable_authentication_events in $CONF, so only players coming from Mist can join. Turn it on by hand."
 chown -R minecraft:minecraft "$DIR"
 
 # --- nginx: wss://<domain>/mc -> EaglerXServer, passing the player's real IP (Cloudflare's header when present) ---

@@ -2475,6 +2475,45 @@ async function handle(req, res) {
 
   if (req.method === 'GET' && p === '/api/announcement') return send(res, 200, { announcement: currentAnnouncement() });
 
+  /* Panes Minecraft password sign-in, for players who join from a regular Eaglercraft client instead of Mist.
+   * Only PanesAuth calls this (it sends the ticket secret). mode "check": is there a Panes account for this
+   * Minecraft name? mode "login": check the password, or make the account if the name is free (sign-up).
+   * Minecraft names are Panes names cut to 16 characters, so a longer Panes name is found by its first 16. */
+  if (req.method === 'POST' && p === '/api/mc/password') {
+    const given = Buffer.from(String(req.headers['x-mc-secret'] || '')), want = Buffer.from(mcSecret());
+    if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return fail(res, 403, 'Forbidden.');
+    let body; try { body = await readJson(req); } catch (e) { return fail(res, 400, 'Bad request.'); }
+    const mcName = String(body.name || '').trim(), mode = String(body.mode || ''), ip = String(body.ip || '').slice(0, 64);
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(mcName)) return send(res, 200, { ok: false, reason: 'bad-name', message: 'Minecraft names can only use letters, numbers and underscores.' });
+    const lower = mcName.toLowerCase();
+    let user = db.users[lower] || null;
+    if (!user) { const hits = Object.values(db.users).filter(u => u.name.length > 16 && u.name.slice(0, 16).toLowerCase() === lower); if (hits.length === 1) user = hits[0]; }
+    if (mode === 'check') return send(res, 200, { ok: true, exists: !!user, name: user ? user.name : mcName, banned: !!(user && user.banned), signups: ALLOW_SIGNUPS && !storageError });
+    if (mode !== 'login') return fail(res, 400, 'Bad request.');
+    if (rateLimited('mcip:' + ip) || rateLimited('mcname:' + lower)) return send(res, 200, { ok: false, reason: 'slow-down', message: 'Too many tries. Wait 10 minutes and try again.' });
+    const pw = String(body.password || '');
+    if (user) {
+      const chk = await checkPassword(user, user.name.toLowerCase(), pw, '');
+      if (!chk.ok) return send(res, 200, { ok: false, reason: 'wrong-password', message: 'Wrong password for the Panes account ' + user.name + '.' });
+      if (user.banned) return send(res, 200, { ok: false, reason: 'banned', message: 'This Panes account has been banned.' });
+      return send(res, 200, { ok: true, name: user.name, created: false });
+    }
+    // no account by that name: sign up, with the same rules as signing up in Panes
+    if (!ALLOW_SIGNUPS || storageError) return send(res, 200, { ok: false, reason: 'no-signups', message: 'There\'s no Panes account called ' + mcName + ', and sign-ups are closed.' });
+    if (mcName.length < 3) return send(res, 200, { ok: false, reason: 'bad-name', message: 'Panes names need at least 3 characters. Pick a longer Minecraft name.' });
+    if (pw.length < 6 || pw.length > 200) return send(res, 200, { ok: false, reason: 'short-password', message: 'To make your Panes account, use a password of at least 6 characters.' });
+    const created = { id: crypto.randomUUID(), name: mcName, created: Date.now() };
+    await setPassword(created, await prehash(pw, lower));
+    if (db.users[lower]) return send(res, 200, { ok: false, reason: 'taken', message: 'Someone just took that name. Try again.' });
+    db.users[lower] = created;
+    if (isOwnerId(created.id)) ensureOwnerFriends(); else ensureOwnerFriend(created.id);
+    await saveDb();
+    if (storageError) { delete db.users[lower]; return send(res, 200, { ok: false, reason: 'storage', message: 'Panes can\'t save new accounts right now.' }); }
+    checkAch(created.id);
+    console.log('Panes Minecraft: new account ' + mcName + ' signed up from the game');
+    return send(res, 200, { ok: true, name: mcName, created: true });
+  }
+
   // the browser service checks a ticket (never called by players: it needs the shared secret)
   if (req.method === 'GET' && p === '/api/browser/verify') {
     const given = Buffer.from(String(req.headers['x-browser-secret'] || '')), want = Buffer.from(getBrowserSecret());
