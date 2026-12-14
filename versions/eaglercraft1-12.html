@@ -24,9 +24,11 @@
 // Panes touch controls for Eaglercraft 1.12, laid out like old Minecraft Pocket Edition.
 // This 1.12 port only understands keyboard and mouse, so on touch screens these controls send it key and mouse
 // events: a D-pad (with the forward diagonals while you walk, and sneak in the middle), a jump button, drag
-// anywhere to look, tap to place/use, hold to break/hit, tap the hotbar to pick a slot, and buttons for the
-// inventory, chat, pause and camera. Menus and the inventory are tapped directly. The ⌨ button brings up the
-// on-screen keyboard for chat, signs and server addresses.
+// anywhere to look, tap to place/use (or hit, when the crosshair is on a mob), hold to break/hit (or eat, drink,
+// draw a bow or raise a shield, when that's what you're holding; holding on a mob keeps hitting), tap the hotbar to pick a slot, and buttons for the
+// inventory, chat, pause and camera. In menus and the inventory: tap = click, long-press = right click (split a
+// stack, place one item), drag = mouse drag (spread a stack over slots; after a long-press, one item per slot), and
+// the Quick move toggle makes taps Shift-clicks. The ⌨ button brings up the on-screen keyboard.
 // Built into versions/eaglercraft1-12.html by versions/src/build-touch.py (between the panes-touch markers).
 (function () {
 	var touch = (navigator.maxTouchPoints || 0) > 0 || "ontouchstart" in window;
@@ -89,6 +91,17 @@
 		try { Object.defineProperty(e, "movementY", { get: function () { return dy || 0; } }); } catch (x) {}
 		c.dispatchEvent(e);
 	}
+	function mouseAt(type, x, y, button) {   // a mouse event at a screen point, for menus and the inventory
+		var c = canvas(); if (!c) return;
+		var r = c.getBoundingClientRect();
+		var e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: button || 0,
+			buttons: type === "mouseup" ? 0 : (button === 2 ? 2 : 1) });
+		try { Object.defineProperty(e, "offsetX", { get: function () { return x - r.left; } }); } catch (q) {}
+		try { Object.defineProperty(e, "offsetY", { get: function () { return y - r.top; } }); } catch (q) {}
+		try { Object.defineProperty(e, "movementX", { get: function () { return 0; } }); } catch (q) {}
+		try { Object.defineProperty(e, "movementY", { get: function () { return 0; } }); } catch (q) {}
+		c.dispatchEvent(e);
+	}
 	var buttonsDown = {};
 	function mouseButton(b, on) {
 		if (!!buttonsDown[b] === on) return;
@@ -112,6 +125,10 @@
 		+ "#panesTouch .pt-sm{font-size:calc(var(--c)*.32);font-weight:bold}"
 		+ "#panesTouch .pt-gui{position:absolute;pointer-events:auto;display:none}"
 		+ "#panesTouch.gui .pt-gui{display:flex}"
+		+ "#panesTouch .pt-guilayer{position:absolute;inset:0;display:none;pointer-events:auto}"
+		+ "#panesTouch.gui .pt-guilayer{display:block}"
+		+ "#panesTouch .pt-quick{display:none!important;width:auto!important;padding:0 .7em;font-size:calc(var(--c)*.24)}"
+		+ "#panesTouch.gui.ingame .pt-quick{display:flex!important}"
 		+ "#panesTouchKb{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}";
 	var st = document.createElement("style"); st.textContent = css;
 
@@ -135,8 +152,10 @@
 	var chatEl = el("pt-b pt-sm", null, "&#128172;");
 	var camEl = el("pt-b pt-sm", null, "&#128065;");
 	var invEl = el("pt-b pt-sm", null, "&bull;&bull;&bull;");
-	// in menus: close (Esc) and the keyboard
+	// in menus: a layer that turns touches into clicks/drags, close (Esc), Quick move (Shift) and the keyboard
+	var guiLayer = el("pt-guilayer", root);
 	var closeEl = el("pt-b pt-sm pt-gui", root, "&#10005;");
+	var quickEl = el("pt-b pt-gui pt-quick", root, "&#8679; Quick move");
 	var kbEl = el("pt-b pt-sm pt-gui", root, "&#9000;");
 	var kb = document.createElement("input"); kb.id = "panesTouchKb"; kb.setAttribute("autocomplete", "off");
 	kb.setAttribute("autocorrect", "off"); kb.setAttribute("autocapitalize", "off"); kb.setAttribute("spellcheck", "false");
@@ -157,6 +176,7 @@
 		var s = Math.round(C * 0.72);
 		place(pauseEl, pad, pad, s); place(chatEl, w / 2 - s - 4, pad * 0.6, s); place(camEl, w / 2 + 4, pad * 0.6, s);
 		place(closeEl, pad, pad, s); place(kbEl, w - pad - s, pad, s);
+		place(quickEl, pad + s + 8, pad, s); quickEl.style.width = "";
 		var hb = hotbar(); place(invEl, hb ? hb.right + 6 : w / 2 + 200, hb ? hb.bottom - s : h - s - 4, s);
 	}
 
@@ -188,6 +208,46 @@
 	hold(chatEl, function () { tapKey("T"); setTimeout(showKeyboard, 120); });
 	hold(closeEl, function () { kb.blur(); tapKey("ESC"); });
 	hold(kbEl, function () { showKeyboard(); });
+	// Quick move: Shift held while on, so taps are Shift-clicks (inventory <-> hotbar, craft as many as you can)
+	var quick = false, inGame = false;
+	function setQuick(on) { quick = on; quickEl.classList.toggle("on", on); press("SHIFT", on); }
+	quickEl.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); setQuick(!quick); });
+
+	// menus and the inventory: tap = click, long-press = right click, drag = mouse drag
+	var g = null, LONG = 380;
+	guiLayer.addEventListener("pointerdown", function (e) {
+		e.preventDefault();
+		if (g) return;   // one finger at a time
+		// a page element over the game (such as the port's own mobile box) gets the tap instead
+		guiLayer.style.pointerEvents = "none"; root.style.pointerEvents = "none";
+		var under = document.elementFromPoint(e.clientX, e.clientY);
+		guiLayer.style.pointerEvents = ""; root.style.pointerEvents = "";
+		if (under && under.tagName !== "CANVAS" && under !== document.body && under !== document.documentElement && !root.contains(under)) {
+			if (typeof under.click === "function") under.click();
+			return;
+		}
+		try { guiLayer.setPointerCapture(e.pointerId); } catch (x) {}
+		var t = g = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, button: -1 };
+		mouseAt("mousemove", t.x, t.y);
+		t.timer = setTimeout(function () {
+			if (g === t && t.button < 0) { t.button = 2; mouseAt("mousedown", t.sx, t.sy, 2); }   // long-press: right button
+		}, LONG);
+	});
+	guiLayer.addEventListener("pointermove", function (e) {
+		var t = g; if (!t || e.pointerId !== t.id) return;
+		t.x = e.clientX; t.y = e.clientY;
+		if (t.button < 0 && Math.abs(t.x - t.sx) + Math.abs(t.y - t.sy) > 8) {   // a drag with the left button
+			clearTimeout(t.timer); t.button = 0; mouseAt("mousedown", t.sx, t.sy, 0);
+		}
+		mouseAt("mousemove", t.x, t.y, t.button > 0 ? 2 : 0);
+	});
+	function guiEnd(e) {
+		var t = g; if (!t || e.pointerId !== t.id) return;
+		g = null; clearTimeout(t.timer);
+		if (t.button >= 0) mouseAt("mouseup", t.x, t.y, t.button);
+		else if (e.type === "pointerup") { mouseAt("mousedown", t.x, t.y, 0); mouseAt("mouseup", t.x, t.y, 0); }   // tap
+	}
+	guiLayer.addEventListener("pointerup", guiEnd); guiLayer.addEventListener("pointercancel", guiEnd);
 
 	// sneak in the middle of the D-pad stays on until tapped again, like Pocket Edition
 	var sneaking = false;
@@ -220,7 +280,11 @@
 	function dpadEnd(e) { if (e.pointerId === dpadId) { dpadId = null; dpadSet([]); } }
 	dpad.addEventListener("pointerup", dpadEnd); dpad.addEventListener("pointercancel", dpadEnd);
 
-	// the rest of the screen: drag to look, tap to place/use, hold to break/hit, tap the hotbar to pick a slot
+	// what the crosshair is on and what the held item does (window.panesGameInfo, built into the game by build-touch.py)
+	function info() { try { return (window.panesGameInfo && window.panesGameInfo()) || {}; } catch (x) { return {}; } }
+
+	// the rest of the screen: drag to look, tap to place/use or hit, hold to break/hit or eat/drink/draw a bow,
+	// tap the hotbar to pick a slot
 	var looks = {}, LOOK = 1.6;
 	world.addEventListener("pointerdown", function (e) {
 		if (e.target !== world) return;
@@ -232,7 +296,17 @@
 		}
 		try { world.setPointerCapture(e.pointerId); } catch (x) {}
 		var t = looks[e.pointerId] = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, at: Date.now(), moved: false, breaking: false };
-		t.timer = setTimeout(function () { if (!t.moved && looks[e.pointerId] === t) { t.breaking = true; mouseButton(0, true); } }, 280);
+		t.timer = setTimeout(function () {
+			if (t.moved || looks[e.pointerId] !== t) return;
+			var i = info();
+			if (i.action && i.action !== "none") { t.using = true; mouseButton(2, true); return; }   // eat, drink, bow, shield
+			t.breaking = true; mouseButton(0, true);
+			// holding on a mob keeps hitting it, about as fast as a full-strength sword swing
+			t.repeat = setInterval(function () {
+				if (looks[e.pointerId] !== t || info().target !== "entity") return;
+				mouseButton(0, false); mouseButton(0, true);
+			}, 650);
+		}, 280);
 	});
 	world.addEventListener("pointermove", function (e) {
 		var t = looks[e.pointerId]; if (!t) return;
@@ -243,9 +317,13 @@
 	});
 	function lookEnd(e) {
 		var t = looks[e.pointerId]; if (!t) return;
-		delete looks[e.pointerId]; clearTimeout(t.timer);
+		delete looks[e.pointerId]; clearTimeout(t.timer); clearInterval(t.repeat);
 		if (t.breaking) mouseButton(0, false);
-		else if (!t.moved && e.type === "pointerup") { mouseButton(2, true); setTimeout(function () { mouseButton(2, false); }, 60); }
+		else if (t.using) mouseButton(2, false);
+		else if (!t.moved && e.type === "pointerup") {   // tap: hit a mob under the crosshair, otherwise place/use
+			var b = info().target === "entity" ? 0 : 2;
+			mouseButton(b, true); setTimeout(function () { mouseButton(b, false); }, 60);
+		}
 	}
 	world.addEventListener("pointerup", lookEnd); world.addEventListener("pointercancel", lookEnd);
 	// no page scrolling, zooming or long-press menus while playing, and no copied mouse clicks reaching the game
@@ -270,10 +348,14 @@
 	// in the world the controls show; in menus and the inventory they step aside so taps reach the game
 	function setMode() {
 		var inWorld = !!locked;
-		root.className = inWorld ? (dpadKeys.indexOf("W") >= 0 ? "fwd" : "") : "gui";
+		if (inWorld) inGame = true;
+		if (g) { clearTimeout(g.timer); if (g.button >= 0) mouseAt("mouseup", g.x, g.y, g.button); g = null; }
+		if (quick) setQuick(false);
+		root.className = (inWorld ? (dpadKeys.indexOf("W") >= 0 ? "fwd" : "") : "gui") + (inGame ? " ingame" : "");
 		if (!inWorld) {
 			dpadId = null; dpadSet([]);
-			for (var id in looks) { clearTimeout(looks[id].timer); if (looks[id].breaking) mouseButton(0, false); }
+			for (var id in looks) { clearTimeout(looks[id].timer); clearInterval(looks[id].repeat); if (looks[id].breaking) mouseButton(0, false); }
+			mouseButton(0, false);
 			looks = {}; press("SPACE", false); mouseButton(2, false);
 			press("SHIFT", false);   // held Shift would turn inventory taps into shift-clicks
 		} else { press("SHIFT", sneaking); layout(); }
@@ -67825,7 +67907,7 @@ function TeaVMThread(runner){this.status=3;this.stack=[];this.suspendCallback=nu
 =function(){if($rt_currentNativeThread!==null){throw new $rt_globals.Error("Another thread is running");}this.status=2;this.run();};TeaVMThread.prototype.run=function(){$rt_currentNativeThread=this;var result;try {result=this.runner();}catch(e){result=e;}finally {$rt_currentNativeThread=null;}if(this.suspendCallback!==null){var self=this;var callback=this.suspendCallback;this.suspendCallback=null;callback(function(){self.resume();});}else if(this.status===0){this.completeCallback(result);}};function $rt_suspending()
 {var thread=$rt_nativeThread();return thread!=null&&thread.isSuspending();}function $rt_resuming(){var thread=$rt_nativeThread();return thread!=null&&thread.isResuming();}function $rt_suspend(callback){var nativeThread=$rt_nativeThread();if(nativeThread===null){throw new $rt_globals.Error("Suspension point reached from non-threading context (perhaps, from native JS method).");}return nativeThread.suspend(callback);}function $rt_startThread(runner,callback){(new TeaVMThread(runner)).start(callback);}var $rt_currentNativeThread
 =null;function $rt_nativeThread(){return $rt_currentNativeThread;}function $rt_invalidPointer(){throw new $rt_globals.Error("Invalid recorded state");}$rt_exports.main=$rt_mainStarter(GZ4);
-$rt_exports.main.javaException=$rt_javaException;
+$rt_exports.main.javaException=$rt_javaException;/*panes-gameinfo*/$rt_globals.panesGameInfo=function(){try{var mc=H0O;if(!mc)return null;var r=mc.dBN,t=r?r.uf:null,o={target:t===H0Q?"entity":t===H0m?"block":"miss",action:"none"};var p=mc.cNQ,inv=p&&p.dG,l=inv&&inv.ft&&inv.ft.bb&&inv.ft.bb.c6,st=l&&l.data[inv.kV],it=st&&st.I;if(it&&typeof it.ctn==="function"){var a=it.ctn(st);o.action=a===KMu?"eat":a===KMs?"drink":a===Ls7?"bow":a===KMw?"block":"none";}return o;}catch(e){return null;}};/*panes-gameinfo-end*/
 let HVH=$rt_globals.Symbol('jsoClass');
 (function(){var c;c=DSo.prototype;c.removeEventListener=c.etg;c.dispatchEvent=c.ejt;c.get=c.efd;c.addEventListener=c.e0c;Object.defineProperty(c,"length",{get:c.fm0});c=CJo.prototype;c[HVH]=true;c.call=c.fBg;c=GHB.prototype;c[HVH]=true;c.handleEvent=c.uW;c=BqF.prototype;c[HVH]=true;c.onMessage=c.fob;c=BRO.prototype;c[HVH]=true;c.accept=c.eo6;c=BRN.prototype;c[HVH]=true;c.accept=c.eo6;c=ESA.prototype;c[HVH]=true;c.handleEvent=c.uW;c=ESC.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsG.prototype;c[HVH]=true;c.handleEvent
 =c.uW;c=FsK.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsJ.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsC.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsB.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsE.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsD.prototype;c[HVH]=true;c.handleEvent=c.uW;c=FsA.prototype;c[HVH]=true;c.handleEvent=c.uW;c=Fsz.prototype;c[HVH]=true;c.handleEvent=c.uW;c=DCa.prototype;c[HVH]=true;c.handleEvent=c.uW;c=DB6.prototype;c[HVH]=true;c.handleEvent=c.uW;c=F$r.prototype;c[HVH]=true;c.call=c.fwm;c

@@ -330,11 +330,15 @@ it autosaves (every 5 minutes) and when a player leaves. Set `MC_PAPER_DIR` if P
 
 The 1.12 port (`versions/eaglercraft1-12.html`) only understands keyboard and mouse, so on touch screens Panes adds
 controls laid out like old Minecraft Pocket Edition: a D-pad (forward diagonals while walking, sneak toggle in the
-middle), jump, a hold-to-use button, drag anywhere to look, tap to place/use, hold to break/hit, tap the hotbar to
-pick a slot, and buttons for the inventory, chat, pause and camera. In menus they step aside so taps work as clicks,
-with a close (Esc) button and a keyboard button that brings up the on-screen keyboard for typing. They work by
-sending the game key and mouse events, and by pretending the mouse is captured (the game only turns the camera while
-it is). The source is `versions/src/touch-1.12.js`; after editing it run `python3 versions/src/build-touch.py`, which
+middle), jump, a hold-to-use button, drag anywhere to look, tap to place/use (or hit, when the crosshair is on a mob),
+hold to break/hit (or eat, drink, draw a bow or raise a shield when that's what you're holding; holding on a mob keeps
+hitting), tap the hotbar to pick a slot, and buttons for the inventory, chat, pause and camera. In menus and the
+inventory: tap = click, long-press = right click (split a stack, place one), drag = mouse drag (spread a stack; after a
+long-press, one per slot), a Quick move toggle that makes taps Shift-clicks, a close (Esc) button and a keyboard button
+for the on-screen keyboard. They work by sending the game key and mouse events, and by pretending the mouse is captured
+(the game only turns the camera while it is). To know what's under the crosshair and what the held item does, the build
+script also adds `window.panesGameInfo()` inside the game's code, reading this build's compiled fields (listed in
+`build-touch.py`). The source is `versions/src/touch-1.12.js`; after editing it run `python3 versions/src/build-touch.py`, which
 puts it into the 1.12 file between the `panes-touch` markers, and bump that version's `rev` in `versions.json`.
 The same file also fixes the port's "Mobile Browser Detected" box, whose button did nothing.
 
