@@ -20,6 +20,18 @@
 // you're connected to (MIST_SERVER); opened on its own it uses infoforscholars.com.
 // With a Panes join ticket (MIST_MC, signed by the Panes server) the server knows who you are; its address is
 // hidden in the server list so the ticket isn't on screen.
+// Panes: on phones and tablets this 1.12 port starts the game behind its "Mobile Browser Detected" box and never
+// closes it (its button did nothing). The button now closes the box and, being a tap, switches the game's sound on.
+(function () {
+	var AC = window.AudioContext || window.webkitAudioContext, all = [];
+	window.panesResumeAudio = function () { all.forEach(function (c) { try { if (c.state !== "running") c.resume(); } catch (e) {} }); };
+	if (!AC) return;
+	try {
+		var PanesAudioContext = class extends AC { constructor(o) { super(o); all.push(this); } };
+		window.AudioContext = PanesAudioContext; if (window.webkitAudioContext) window.webkitAudioContext = PanesAudioContext;
+	} catch (e) {}
+})();
+
 var panesMcServer = String(window.MIST_SERVER || "https://infoforscholars.com").replace(/\/+$/, "").replace(/^http/, "ws") + "/mc"
 	+ (window.MIST_MC ? "?t=" + encodeURIComponent(String(window.MIST_MC)) : "");
 
@@ -2919,7 +2931,7 @@ b);H3m=null;}e=H31;if(e!=(-1)){$rt_globals.clearTimeout(e);H31=(-1);}f=H37;if(f!
 function DIk(){var b,c,$$je,$p,$z;$p=0;if(JK()){var $T=F5();$p=$T.l();c=$T.l();b=$T.l();}_:while(true){switch($p){case 0:$p=1;case 1:CL();if(B()){break _;}$p=2;case 2:Mc();if(B()){break _;}if(H18){$p=3;continue _;}b=H0F.e7?0:1;if(b&&(H3p.e7?0:1)&&!(FIU(!!0)?1:0)){$p=5;continue _;}H3q=1;return;case 3:Cd();if(B()){break _;}b=HY8==(-1)?0:1;$p=4;case 4:C9Z(b);if(B()){break _;}a:{try{H3r=1;FSY();break a;}catch($$e){$$je=E($$e);c=$$je;}H3r=0;F(c);}H3r=0;H3q=1;return;case 5:Cd();if(B()){break _;}b=HY8==(-1)?0:1;$p
 =6;case 6:C9Z(b);if(B()){break _;}b=H0F.e7?0:1;if(b&&(H3p.e7?0:1)){b=100;$p=7;continue _;}H3q=1;return;case 7:Fzm(b);if(B()){break _;}b=H0F.e7?0:1;if(b&&(H3p.e7?0:1)){b=100;continue _;}H3q=1;return;default:JF();}}F5().s(b,c,$p);}
 function FSY(){var b,c,d;b=H3s;if(b!==null)H24.removeChild(b);b=H0e.document.createElement("div");H3s=b;b.classList.add("_eaglercraftX_mobile_press_any_key");H3s.setAttribute("style","position:absolute;background-color:white;font-family:sans-serif;top:10%;left:10%;right:10%;bottom:10%;border:5px double black;padding:calc(5px + 7vh) 15px;text-align:center;font-size:20px;user-select:none;z-index:10;");b=H3s;c="<h3 style=\"margin-block-start:0px;margin-block-end:0px;-webkit-margin-before:0px;-webkit-margin-after:0px;margin:20px 5px;\">Mobile Browser Detected</h3><p style=\"margin-block-start:0px;margin-block-end:0px;-webkit-margin-before:0px;-webkit-margin-after:0px;margin:20px 5px;\">You must manually select an option below to continue</p><p style=\"margin-block-start:0px;margin-block-end:0px;-webkit-margin-before:0px;-webkit-margin-after:0px;margin:20px 2px;\"><button style=\"font: 24px sans-serif;font-weight:bold;\" class=\"_eaglercraftX_mobile_launch_client\">Launch EaglercraftX</button></p><p style=\"margin-block-start:0px;margin-block-end:0px;-webkit-margin-before:0px;-webkit-margin-after:0px;margin:25px 5px;\">(Tablets and phones with large screens work best)</p>";b.innerHTML
-=c;d=H3s.querySelector("._eaglercraftX_mobile_launch_client");c=new BBP;d.addEventListener("click",Fu(c,"handleEvent"));b=H24;c=H3s;b.appendChild(c);}
+=c;d=H3s.querySelector("._eaglercraftX_mobile_launch_client");c=new BBP;d.addEventListener("click",Fu(c,"handleEvent"));d.addEventListener("click",function(){var x=H3s;H3s=null;if(x!==null&&x.parentNode)x.parentNode.removeChild(x);if($rt_globals.panesResumeAudio)$rt_globals.panesResumeAudio();});b=H24;c=H3s;b.appendChild(c);}
 function Dmr(){var b,c,d,e,$$je,$p,$z;$p=0;if(JK()){var $T=F5();$p=$T.l();e=$T.l();d=$T.l();c=$T.l();b=$T.l();}_:while(true){switch($p){case 0:b=H0w;if(!b)return;if(!(b&&(H0x.matches?1:0)?1:0)){if(H33){$rt_globals.navigator.keyboard.lock();H0v=1;}a:{c=H0f;switch(H0w){case 1:break;case 2:try{c.webkitRequestFullscreen();break a;}catch($$e){$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}break a;case 3:try{c.mozRequestFullScreen();break a;}catch($$e){$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}break a;default:$p
 =1;continue _;}try{c.requestFullscreen();break a;}catch($$e){$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}}}else{if(H33){$rt_globals.navigator.keyboard.unlock();H0v=0;}b:{c=H0e.document;switch(H0w){case 1:break;case 2:try{c.webkitExitFullscreen();break b;}catch($$e){$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}break b;case 3:try{c.mozCancelFullscreen();break b;}catch($$e){$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}break b;default:$p=3;continue _;}try{c.exitFullscreen();break b;}catch($$e)
 {$$je=E($$e);if($$je instanceof R){}else{throw $$e;}}}}return;case 1:CL();if(B()){break _;}d=HXi;c=C(825);B5();e=HXH;$p=2;case 2:GoV(d,e,c);if(B()){break _;}return;case 3:CL();if(B()){break _;}d=HXi;c=C(826);B5();e=HXH;$p=4;case 4:GoV(d,e,c);if(B()){break _;}return;default:JF();}}F5().s(b,c,d,e,$p);}
