@@ -326,6 +326,18 @@ browser's saves; for the server, the Panes server reads Paper's `world/stats/<uu
 and unlocks the matching Eaglercraft achievements. Paper writes those files when
 it autosaves (every 5 minutes) and when a player leaves. Set `MC_PAPER_DIR` if Paper isn't in `/opt/eaglermc/paper`.
 
+### Eaglercraft 1.12 touch controls
+
+The 1.12 port (`versions/eaglercraft1-12.html`) only understands keyboard and mouse, so on touch screens Panes adds
+controls laid out like old Minecraft Pocket Edition: a D-pad (forward diagonals while walking, sneak toggle in the
+middle), jump, a hold-to-use button, drag anywhere to look, tap to place/use, hold to break/hit, tap the hotbar to
+pick a slot, and buttons for the inventory, chat, pause and camera. In menus they step aside so taps work as clicks,
+with a close (Esc) button and a keyboard button that brings up the on-screen keyboard for typing. They work by
+sending the game key and mouse events, and by pretending the mouse is captured (the game only turns the camera while
+it is). The source is `versions/src/touch-1.12.js`; after editing it run `python3 versions/src/build-touch.py`, which
+puts it into the 1.12 file between the `panes-touch` markers, and bump that version's `rev` in `versions.json`.
+The same file also fixes the port's "Mobile Browser Detected" box, whose button did nothing.
+
 ### With Ourselves (online social deduction)
 
 Mist's own multiplayer game: 4 to 12 players, crew vs. hidden Doubles, with tasks, vents, sabotage, meetings

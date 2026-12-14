@@ -40,13 +40,14 @@
           "id": "1.12",
           "name": "Eaglercraft 1.12",
           "type": "release",
-          "rev": "3",
+          "rev": "4",
           "file": "eaglercraft1-12.html",
           "description": "EaglercraftX 1.12, the more modern build with more features.",
           "notes": [
             "The more modern build with more features.",
             "Panes Minecraft, our own 1.12.2 server, is already in your Multiplayer list",
-            "You play under your Panes name, and nobody else can join Panes Minecraft as you"
+            "You play under your Panes name, and nobody else can join Panes Minecraft as you",
+            "Touch controls like old Pocket Edition on phones and tablets: D-pad, jump, drag to look, tap to place, hold to break"
           ]
         },
         {
