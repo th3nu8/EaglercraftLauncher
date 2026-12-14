@@ -185,26 +185,47 @@
 
   /* ---------- launching ---------- */
   var gameFrame = null, gameUrl = null, gameWin = null;
+  /* Launching never leaves the popup stuck: after a few seconds it shows Cancel, reading the cached game gives up
+   * after 15s (and downloads it again), and the cloud-save check gives up after 20s unless it has already started
+   * bringing down newer worlds. A check that finishes after that isn't allowed to replace worlds, since the game
+   * may be open by then; the next backup reports the newer cloud saves instead. */
+  var launchGate = null;
+  function within(ms, p, fallback) {
+    return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(fallback); }, ms); })]);
+  }
   function play(g, v) {
     if (!g || !v) return;
     addToLibrary(g); setSelVersion(g, v);
     store.set('played:' + g.id, Date.now());
-    showOverlay('Launching ' + v.name, 'Loading game files…', true);
-    cacheGet(g, v).then(function (html) {
+    var gate = launchGate = { cancelled: false, syncGaveUp: false, pulling: false };
+    function check(x) { if (gate.cancelled || launchGate !== gate) { var e = new Error('cancelled'); e.name = 'AbortError'; throw e; } return x; }
+    function launching(sub) {
+      showOverlay('Launching ' + v.name, sub, true);
+      setTimeout(function () {
+        if (launchGate === gate && !gate.cancelled && $('#overlay').classList.contains('open') && ovMode === 'cancel') $('#ovBtn').style.display = '';
+      }, 6000);
+    }
+    launching('Loading game files…');
+    within(15000, cacheGet(g, v), null).then(check).then(function (html) {
       if (html && html.length >= MIN_GAME_BYTES) return html;
       hideOverlay();
-      return install(g, v).then(function (h) { showOverlay('Launching ' + v.name, '', true); return h; });
+      return install(g, v).then(function (h) { check(); launching(''); return h; });
     }).then(function (html) {
-      return (g.cloudSaves ? preLaunchSync() : Promise.resolve()).then(function () { return html; });
-    }).then(function (html) {
-      return (g.mistLeaderboards ? ptTokenReady() : Promise.resolve()).then(function () { return html; });
-    }).then(function (html) {
+      if (!g.cloudSaves) return html;
+      return within(20000, preLaunchSync(gate), 'slow').then(function (r) {
+        if (r === 'slow' && !gate.pulling) { gate.syncGaveUp = true; toast('Cloud saves are taking too long. Playing with this site’s saves; they back up as you play.'); return html; }
+        if (r === 'slow') return preLaunchSync.current.then(function () { return html; });   // already bringing worlds down: wait
+        return html;
+      });
+    }).then(check).then(function (html) {
+      return (g.mistLeaderboards ? within(10000, ptTokenReady(), null) : Promise.resolve()).then(function () { return html; });
+    }).then(check).then(function (html) {
       return (g.mcTicket ? mcTicketReady() : Promise.resolve()).then(function () { return html; });
-    }).then(function (html) {
+    }).then(check).then(function (html) {
       showOverlay('Launching ' + v.name, '', false); setOverlay(null, null, false, 100);
-      setTimeout(function () { hideOverlay(); renderAll(); startGame(html, v.name, g); }, 120);
+      setTimeout(function () { if (gate.cancelled || launchGate !== gate) return; hideOverlay(); renderAll(); startGame(html, v.name, g); }, 120);
     }).catch(function (e) {
-      if (e && (e.name === 'AbortError' || e.message === 'busy')) { hideOverlay(); return; }
+      if (e && (e.name === 'AbortError' || e.message === 'busy')) { if (!gate.cancelled) hideOverlay(); return; }
       if (!$('#overlay').classList.contains('open') || ovMode === 'cancel') showError('Couldn’t launch ' + v.name, e.message || String(e));
     });
   }
@@ -1193,13 +1214,20 @@
     }, function (e) { if (interactive) toast('Sync failed: ' + e.message); });
   }
   function backgroundSync() { return runSync(false); }
-  function preLaunchSync() {
+  function preLaunchSync(gate) {
     if (!engine || !engine.signedIn()) return Promise.resolve();
     setOverlay('Syncing saves', 'Checking your cloud saves…', true);
-    return engine.sync().then(function (r) {
+    var p = preLaunchSync.current = engine.sync({ mayPull: function () {
+      if (gate && (gate.syncGaveUp || gate.cancelled)) return false;
+      if (gate) gate.pulling = true;
+      setOverlay('Syncing saves', 'Getting your latest worlds from the cloud…', true);
+      return true;
+    } }).then(function (r) {
+      if (gate && (gate.syncGaveUp || gate.cancelled)) return;   // the launch moved on without it
       if (r.action === 'pulled') toast('Got your latest worlds from the cloud');
-      if (r.action === 'conflict') { hideOverlay(); return askConflict(r.remote); }
-    }, function (e) { toast('Cloud saves unavailable (' + e.message + '). Playing with this site’s saves.'); });
+      if (r.action === 'conflict') { if (gate) gate.pulling = true; hideOverlay(); return askConflict(r.remote); }   // waits for the player's choice
+    }, function (e) { if (!(gate && gate.syncGaveUp)) toast('Cloud saves unavailable (' + e.message + '). Playing with this site’s saves.'); });
+    return p;
   }
   // __panesBusy names background work that might stall a running game; the debug panel shows it next to any freeze
   function busy(what, p) { window.__panesBusy = what; return Promise.resolve(p).then(function (r) { if (window.__panesBusy === what) window.__panesBusy = ''; return r; }, function (e) { if (window.__panesBusy === what) window.__panesBusy = ''; throw e; }); }
@@ -1241,7 +1269,7 @@
   $('#openLocal').onclick = function () { $('#fileIn').click(); };
   $('#fileIn').onchange = function () { var f = this.files[0]; this.value = ''; if (f) launchLocalFile(f); };
   $('#dlCancel').onclick = function () { if (dl && dl.ctrl) dl.ctrl.abort(); };
-  $('#ovBtn').onclick = hideOverlay;
+  $('#ovBtn').onclick = function () { if (ovMode === 'cancel' && launchGate) { launchGate.cancelled = true; launchGate = null; } hideOverlay(); };
   if (!$('#mistBtn')) { var mb = el('button', 'mist-btn', 'Mist'); mb.id = 'mistBtn'; document.body.appendChild(mb); }
   if (!$('#mistOv')) { var mo = el('div', 'mist-ov'); mo.id = 'mistOv'; document.body.appendChild(mo); }
   $('#mistBtn').onclick = toggleMistOverlay;

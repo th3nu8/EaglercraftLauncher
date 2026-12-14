@@ -422,7 +422,8 @@ window.EaglerSync = (function () {
       });
     },
 
-    /* opts.allowPull=false while a game is running (we can't replace open databases).
+    /* opts.allowPull=false while a game is running (we can't replace open databases). opts.mayPull, if given, is
+     * asked right before cloud saves would replace this site's; returning false skips that (like allowPull=false).
      * Resolves to {action: 'in-sync'|'pushed'|'pulled'|'remote-newer'|'conflict'|'signed-out', ...} */
     sync: function (opts) {
       opts = opts || {};
@@ -445,6 +446,8 @@ window.EaglerSync = (function () {
         if (localChanged && !remoteChanged) return self.upload(snap, remoteRev).then(function () { return { action: 'pushed' }; });
         if (!localChanged && remoteChanged) {
           if (opts.allowPull === false) return { action: 'remote-newer' };
+          // the launcher can refuse a pull it's no longer waiting for (it gave up or started the game meanwhile)
+          if (opts.mayPull && !opts.mayPull()) return { action: 'remote-newer' };
           return self.download().then(function () { return { action: 'pulled' }; });
         }
         return { action: 'conflict', remote: meta, localRecords: snap.records };
