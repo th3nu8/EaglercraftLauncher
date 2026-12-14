@@ -1,9 +1,13 @@
 #!/bin/sh
-# Installs or updates the Panes Eaglercraft 1.8.8 server on the Mist server.
+# Installs or updates the Panes Minecraft server (Paper 1.12.2, for Eaglercraft 1.12 and 1.8 players) on the Mist server.
 #
 #   Eaglercraft players  ->  wss://<your domain>/mc  (nginx)
 #                        ->  BungeeCord + EaglerXServer on 127.0.0.1:25577   (Java 21, service eaglermc-proxy)
-#                        ->  Paper 1.8.8 on 127.0.0.1:25566                   (Java 8,  service eaglermc-paper)
+#                        ->  Paper 1.12.2 on 127.0.0.1:25566                  (Java 8,  service eaglermc-paper)
+#                            with ViaVersion + ViaBackwards + ViaRewind so Eaglercraft 1.8 clients can join too
+#
+# Moving an existing 1.8.8 server to 1.12.2 stops it and backs up the world and plugins to /opt/eaglermc/backups
+# first: 1.12 converts the world, and 1.8.8 can't load it afterwards.
 #
 # Nothing listens on a public port: players only get in through nginx, and Java Edition clients can't
 # connect (the proxy runs in offline mode, as Eaglercraft needs, so a public Java port would let anyone
@@ -16,7 +20,7 @@
 #
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
-# Options (environment): MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks), PANES_PORT=3100 (Panes server)   ACCEPT_EULA=1 (skip the EULA question)
+# Options (environment): MC_VERSION=1.12.2 (or 1.8.8), MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks), PANES_PORT=3100 (Panes server)   ACCEPT_EULA=1 (skip the EULA question)
 set -e
 DIR=/opt/eaglermc
 # keep the memory chosen on an earlier run unless MC_RAM is given
@@ -40,7 +44,7 @@ command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq cur
 id minecraft >/dev/null 2>&1 || useradd --system --home "$DIR" --shell /usr/sbin/nologin minecraft
 mkdir -p "$DIR/paper" "$DIR/proxy/plugins"
 
-# --- Java 8 for Paper 1.8.8, Java 21 for BungeeCord + EaglerXServer (Eclipse Temurin, kept inside /opt/eaglermc) ---
+# --- Java 8 for Paper, Java 21 for BungeeCord + EaglerXServer (Eclipse Temurin, kept inside /opt/eaglermc) ---
 getjava() {   # $1 = major version, $2 = jre or jdk (the JDK also compiles the PanesAuth plugin)
   [ -x "$DIR/java$1/bin/java" ] && { [ "$2" != jdk ] || [ -x "$DIR/java$1/bin/javac" ]; } && return
   echo "Downloading Java $1 ($2)..."
@@ -51,14 +55,31 @@ getjava() {   # $1 = major version, $2 = jre or jdk (the JDK also compiles the P
 getjava 8 jre
 getjava 21 jdk
 
-# --- Paper 1.8.8 (the last build is 445; the first start also downloads the vanilla jar from Mojang) ---
+# --- Paper (1.12.2 by default; the first start also downloads the vanilla jar from Mojang) ---
+MC_VERSION=${MC_VERSION:-1.12.2}
+case "$MC_VERSION" in 1.12.2) PAPER_FALLBACK=1620;; 1.8.8) PAPER_FALLBACK=445;; *) echo "MC_VERSION can be 1.12.2 or 1.8.8."; exit 1;; esac
+HAVE=$(cat "$DIR/paper/.panes-version" 2>/dev/null || true)
+[ -n "$HAVE" ] || { [ -f "$DIR/paper/paper.jar" ] && HAVE=1.8.8; }   # installs from before versions were recorded ran 1.8.8
+if [ -n "$HAVE" ] && [ "$HAVE" != "$MC_VERSION" ]; then
+  if [ "$MC_VERSION" = 1.8.8 ] && [ "$MC_FORCE" != 1 ]; then
+    echo "This server has run $HAVE, and 1.8.8 can't load a world converted to it. To go back, restore a backup from"
+    echo "$DIR/backups into $DIR/paper, then run this with MC_VERSION=1.8.8 MC_FORCE=1."; exit 1
+  fi
+  echo "Moving Panes Minecraft from $HAVE to $MC_VERSION. Stopping it and backing up the world first..."
+  systemctl stop eaglermc-paper 2>/dev/null || true
+  mkdir -p "$DIR/backups"; B="$DIR/backups/paper-$HAVE-$(date +%Y%m%d-%H%M%S).tar.gz"
+  ( cd "$DIR/paper" && tar -czf "$B" --exclude='./logs' --exclude='./cache' --exclude='./paper.jar' . )
+  chmod 600 "$B"; echo "Backup: $B ($(du -h "$B" | cut -f1))"
+  rm -f "$DIR/paper/paper.jar"; rm -rf "$DIR/paper/cache"
+fi
 if [ ! -f "$DIR/paper/paper.jar" ]; then
-  echo "Downloading Paper 1.8.8..."
-  URL=$(curl -fsSL https://fill.papermc.io/v3/projects/paper/versions/1.8.8/builds 2>/dev/null | \
+  echo "Downloading Paper $MC_VERSION..."
+  URL=$(curl -fsSL "https://fill.papermc.io/v3/projects/paper/versions/$MC_VERSION/builds" 2>/dev/null | \
     node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let b=JSON.parse(s);b=b.builds||b;b.sort((x,y)=>(y.id||0)-(x.id||0));console.log(b[0].downloads["server:default"].url)})' 2>/dev/null || true)
-  [ -n "$URL" ] || URL=https://api.papermc.io/v2/projects/paper/versions/1.8.8/builds/445/downloads/paper-1.8.8-445.jar
+  [ -n "$URL" ] || URL="https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$PAPER_FALLBACK/downloads/paper-$MC_VERSION-$PAPER_FALLBACK.jar"
   curl -fsSL "$URL" -o "$DIR/paper/paper.jar"
 fi
+echo "$MC_VERSION" > "$DIR/paper/.panes-version"
 echo "eula=true" > "$DIR/paper/eula.txt"
 RCON_PASS_FILE="$DIR/rcon.pass"
 [ -s "$RCON_PASS_FILE" ] || head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' > "$RCON_PASS_FILE"
@@ -86,7 +107,7 @@ if [ ! -f "$DIR/paper/spigot.yml" ]; then printf "settings:\n  bungeecord: true\
 else sed -i 's/^\(\s*bungeecord:\s*\)false/\1true/' "$DIR/paper/spigot.yml"; fi
 
 # --- land claims: GriefPrevention3D (claim land with a golden shovel, /trust friends) ---
-# A 1.8.8-capable fork of GriefPrevention. Its Bukkit classes are built for Java 8, which Paper runs on.
+# A fork of GriefPrevention that runs on 1.8.8 through current versions. Its Bukkit classes are built for Java 8, which Paper runs on.
 # Pinned to a version that was checked, with its checksum, since new builds come out every few days.
 GP_VER=19.2.8
 GP_SHA=80728f32f98cec75690d1d407d176bdf6ebc01567fbc95fe0e72586d7d17722c
@@ -97,6 +118,20 @@ if [ "$(sha256sum "$DIR/paper/plugins/GriefPrevention3D.jar" 2>/dev/null | cut -
   [ "$(sha256sum /tmp/eaglermc-gp.jar | cut -d' ' -f1)" = "$GP_SHA" ] || { echo "The GriefPrevention3D download wasn't the expected file. Stopping."; exit 1; }
   mv /tmp/eaglermc-gp.jar "$DIR/paper/plugins/GriefPrevention3D.jar"
 fi
+
+# --- 1.8 players on the 1.12.2 server: ViaVersion + ViaBackwards + ViaRewind translate between the versions ---
+# The last releases that run on Java 8 (Paper 1.12.2's Java), pinned with their checksums.
+via() {   # $1 = plugin, $2 = version, $3 = sha256
+  if [ "$MC_VERSION" = 1.8.8 ]; then rm -f "$DIR/paper/plugins/$1.jar"; return; fi
+  [ "$(sha256sum "$DIR/paper/plugins/$1.jar" 2>/dev/null | cut -d' ' -f1)" = "$3" ] && return
+  echo "Downloading $1 $2 (lets 1.8 players join)..."
+  curl -fsSL "https://github.com/ViaVersion/$1/releases/download/$2/$1-$2.jar" -o /tmp/eaglermc-via.jar
+  [ "$(sha256sum /tmp/eaglermc-via.jar | cut -d' ' -f1)" = "$3" ] || { echo "The $1 download wasn't the expected file. Stopping."; exit 1; }
+  mv /tmp/eaglermc-via.jar "$DIR/paper/plugins/$1.jar"
+}
+via ViaVersion 4.10.2 3c29485514775c748f6b0145101c8418a5a38f35064ffabb059df10691f49b17
+via ViaBackwards 4.10.2 4733d8f3ab78008af6572eb7f80f29af8104f045bf5d8e1eb796fd68da91d001
+via ViaRewind 3.1.2 4b7d9274176ebcd831f0dcf25b6697104fa7a3d74a3c0e6d91ea64b2f7562ecf
 
 # --- BungeeCord + EaglerXServer ---
 echo "Downloading BungeeCord and EaglerXServer..."
@@ -186,7 +221,7 @@ RAM_MB=$(echo "$MC_RAM" | awk '/G$/ {print int($0)*1024; next} {print int($0)}')
 [ "$MEM_MB" -gt $((RAM_MB + 1536)) ] || echo "WARNING: this machine has ${MEM_MB} MB of memory and Paper gets $MC_RAM plus the proxy and your other services. If it runs short the server will stall; try MC_RAM=1G."
 cat > /etc/systemd/system/eaglermc-paper.service <<UNIT
 [Unit]
-Description=Panes Eaglercraft server: Paper 1.8.8
+Description=Panes Eaglercraft server: Paper
 After=network.target
 
 [Service]
@@ -241,6 +276,10 @@ for f in $FILES; do
 done
 grep -Rqs "inject_address.*127.0.0.1:25577" "$CONF" || echo "WARNING: couldn't set inject_address in $CONF; set it to 127.0.0.1:25577 by hand."
 grep -RqsE "forward_ip[\"']?[[:space:]]*[:=][[:space:]]*true" "$CONF" || echo "WARNING: couldn't turn on forward_ip in $CONF; turn it on by hand (header X-Real-IP)."
+# the isEaglerPlayer profile property is known to crash ViaVersion; every player here uses Eaglercraft anyway
+for f in $(grep -Rls "enable_is_eagler_player_property" "$CONF" 2>/dev/null); do
+  sed -i -E "s/(enable_is_eagler_player_property[\"']?[[:space:]]*[:=][[:space:]]*)true/\1false/" "$f"
+done
 # password sign-in for players not coming from Mist (PanesAuth handles EaglerXServer's authentication events)
 for f in $(grep -Rls "enable_authentication_events" "$CONF" 2>/dev/null); do
   sed -i -E "s/(enable_authentication_events[\"']?[[:space:]]*[:=][[:space:]]*)false/\1true/" "$f"
@@ -301,7 +340,7 @@ if [ -f "$GPC" ] && [ "$(cat "$DIR/claim-blocks.applied" 2>/dev/null)" != "$CLAI
   fi
 fi
 echo
-echo "Done. Eaglercraft 1.8.8 players join from Panes (Panes Minecraft is in their Multiplayer list), as their Panes name."
+echo "Done: Paper $MC_VERSION. Eaglercraft 1.12 and 1.8.8 players join from Mist (Panes Minecraft is in their Multiplayer list) as their Panes name, or from any Eaglercraft client with their Panes password."
 journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3
 journalctl -u eaglermc-paper --since "-6min" -o cat | grep -iE "Enabling GriefPrevention|GriefPrevention.*(error|exception)" | tail -3
 echo "Lag or freezes?  sudo sh server/eaglermc-doctor.sh"

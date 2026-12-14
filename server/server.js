@@ -2350,10 +2350,16 @@ function mcSecret() {
 }
 mcSecret();
 
-/* Panes Minecraft achievements: Paper (same machine) keeps each player's 1.8 stats in <world>/stats/<uuid>.json
- * and its usercache.json maps names to those UUIDs. Every 30s, stats files that changed are read and their
- * achievements counted toward the player's Eaglercraft achievements in Mist, the same as single-player ones.
- * Paper writes the files when it autosaves (every 5 minutes) and when a player leaves. */
+/* Panes Minecraft achievements: Paper (same machine) keeps each player's progress in <world>/stats/<uuid>.json
+ * (1.8 achievements) and <world>/advancements/<uuid>.json (1.12 advancements), and its usercache.json maps names
+ * to those UUIDs. Every 30s, files that changed are read and counted toward the player's Eaglercraft achievements
+ * in Mist, the same as single-player ones (advancements map to them as in launcher/hooks.js). Paper writes the
+ * files when it autosaves (every 5 minutes) and when a player leaves. */
+const MC_ADV = { 'minecraft:story/root': 'mineWood', 'minecraft:story/mine_stone': 'buildPickaxe', 'minecraft:story/upgrade_tools': 'buildBetterPickaxe',
+  'minecraft:story/smelt_iron': 'acquireIron', 'minecraft:adventure/kill_a_mob': 'killEnemy', 'minecraft:husbandry/breed_an_animal': 'breedCow',
+  'minecraft:story/mine_diamond': 'diamonds', 'minecraft:story/enter_the_nether': 'portal', 'minecraft:nether/return_to_sender': 'ghast',
+  'minecraft:nether/obtain_blaze_rod': 'blazeRod', 'minecraft:nether/brew_potion': 'potion', 'minecraft:story/enchant_item': 'enchantments',
+  'minecraft:adventure/sniper_duel': 'snipeSkeleton', 'minecraft:story/enter_the_end': 'theEnd', 'minecraft:end/kill_dragon': 'theEnd2' };
 const MC_PAPER_DIR = process.env.MC_PAPER_DIR || '/opt/eaglermc/paper';
 const mcStatsSeen = {};
 let mcStatsWarned = false;
@@ -2373,16 +2379,23 @@ function sweepMcStats() {
   for (const u of Object.values(db.users)) {
     const key = mcName(u.name), uuid = uuidOf.get(key);
     if (!uuid || taken[key] > 1 || !/^[0-9a-f-]{32,36}$/i.test(uuid)) continue;
-    const f = path.join(MC_PAPER_DIR, world, 'stats', uuid + '.json');
-    let mt; try { mt = fs.statSync(f).mtimeMs; } catch (e) { continue; }
-    if (mcStatsSeen[f] === mt) continue;
-    mcStatsSeen[f] = mt;
-    let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { continue; }
-    const all = db.gstats[u.id] || (db.gstats[u.id] = {}), st = all.Eaglercraft || (all.Eaglercraft = {});
-    let changed = false;
-    for (const [k, v] of Object.entries(j)) {
-      const m = /^achievement\.(.+)$/.exec(k);
-      if (m && allowed.has(m[1]) && Number(v) > 0 && !(st[m[1]] >= 1)) { st[m[1]] = 1; changed = true; }
+    let changed = false, st = null;
+    const earn = stat => {
+      if (!allowed.has(stat)) return;
+      if (!st) { const all = db.gstats[u.id] || (db.gstats[u.id] = {}); st = all.Eaglercraft || (all.Eaglercraft = {}); }
+      if (!(st[stat] >= 1)) { st[stat] = 1; changed = true; }
+    };
+    for (const kind of ['stats', 'advancements']) {
+      const f = path.join(MC_PAPER_DIR, world, kind, uuid + '.json');
+      let mt; try { mt = fs.statSync(f).mtimeMs; } catch (e) { continue; }
+      if (mcStatsSeen[f] === mt) continue;
+      mcStatsSeen[f] = mt;
+      let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { continue; }
+      for (const [k, v] of Object.entries(j)) {
+        if (kind === 'advancements') { if (MC_ADV[k] && v && v.done) earn(MC_ADV[k]); continue; }
+        const m = /^achievement\.(.+)$/.exec(k);
+        if (m && Number(v) > 0) earn(m[1]);
+      }
     }
     if (changed) { saveDbSoon(); checkHookAch(u.id, 'Eaglercraft'); }
   }

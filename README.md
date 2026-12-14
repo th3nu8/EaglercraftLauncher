@@ -276,21 +276,25 @@ That friendship can't be removed and doesn't count towards friend achievements.
 Personalisation is saved to your account (`/api/prefs` on the Mist server), so it follows you to any
 computer. Guests' settings stay on that device.
 
-### Panes Minecraft (Eaglercraft 1.8.8 server)
+### Panes Minecraft (Eaglercraft 1.12.2 server, open to 1.8)
 
-`sudo sh server/eaglermc-setup.sh` installs a 1.8.8 server for Eaglercraft players on the Panes server:
-Paper 1.8.8 (Java 8, 127.0.0.1:25566) behind BungeeCord + [EaglerXServer](https://github.com/lax1dude/eaglerxserver)
+`sudo sh server/eaglermc-setup.sh` installs a 1.12.2 server for Eaglercraft players on the Panes server:
+Paper 1.12.2 (Java 8, 127.0.0.1:25566) behind BungeeCord + [EaglerXServer](https://github.com/lax1dude/eaglerxserver)
 (Java 21, 127.0.0.1:25577), with Java, the jars and configs in `/opt/eaglermc`, services `eaglermc-paper` and
 `eaglermc-proxy`, and the nginx route `wss://<domain>/mc` (real player IPs forwarded from Cloudflare or nginx).
 Nothing listens on a public port, so only Eaglercraft players can join (the proxy is in offline mode, which
-Eaglercraft needs). `versions/eaglercraft1-8.html` lists it in Multiplayer as "Panes Minecraft", using the
-Panes server you're connected to. Run console commands with `sudo mc <command>` (RCON on 127.0.0.1); re-run the
+Eaglercraft needs). Eaglercraft 1.12 clients join natively; 1.8 clients join through ViaVersion, ViaBackwards
+and ViaRewind on Paper (the last Java 8 releases, pinned and checksum-checked). `MC_VERSION=1.8.8` installs a plain
+1.8.8 server instead. Moving an existing server up to 1.12.2 stops it and backs up `paper/` (minus logs and the jar)
+to `/opt/eaglermc/backups/` first, since 1.12 converts the world; going back to 1.8.8 means restoring that backup
+(the script refuses otherwise). `versions/eaglercraft1-8.html` and `versions/eaglercraft1-12.html` list it in
+Multiplayer as "Panes Minecraft", using the Panes server you're connected to. Run console commands with `sudo mc <command>` (RCON on 127.0.0.1); re-run the
 script to update BungeeCord and EaglerXServer. Paper runs with G1 garbage-collector settings (Aikar's flags) so memory cleanup
 doesn't freeze everyone, and logs every pause to `paper/logs/gc.log*`. If the server lags or freezes, run
 `sudo sh server/eaglermc-doctor.sh` soon after: it checks memory, swap, CPU steal, Paper's TPS and "Can't keep up" warnings,
-those pauses, and the Cloudflare tunnel, and says which one looks responsible. In Panes, the 1.8.8 client plays under your Panes name: before the game starts,
-`eaglercraft1-8.html` sets the username in its saved profile (`_eaglercraftX.p`, gzipped NBT) to `MIST_USER`
-(cut to Minecraft's 16-character limit), keeping skins and capes.
+those pauses, and the Cloudflare tunnel, and says which one looks responsible. In Panes, both clients play under your Panes name: before the game starts,
+they set the username in their saved profile (`_eaglercraftX.p` for 1.8, `_eaglercraft_1.12.p` for 1.12; gzipped NBT)
+to `MIST_USER` (cut to Minecraft's 16-character limit), keeping skins and capes.
 
 Nobody can join as someone else: the PanesAuth BungeeCord plugin (`server/eaglermc/panesauth`, built by the
 setup script) checks a join ticket on every login. Panes fetches one from `/api/mc/ticket` before launching
@@ -306,8 +310,8 @@ the ticket secret). If no Panes account has that name and sign-ups are open, the
 account with it (6+ characters), which then works in Panes too. Wrong passwords are limited to 20 tries per name and per
 IP every 10 minutes. A Panes name longer than 16 characters is joined with its first 16.
 
-Land claims come from [GriefPrevention3D](https://github.com/castledking/GriefPrevention3D) (a 1.8.8-capable
-GriefPrevention fork; the setup script downloads a pinned, checksum-checked version into `paper/plugins`). Players
+Land claims come from [GriefPrevention3D](https://github.com/castledking/GriefPrevention3D) (a GriefPrevention
+fork that runs on 1.8.8 through current versions; the setup script downloads a pinned, checksum-checked version into `paper/plugins`). Players
 claim land by right-clicking two opposite corners with a golden shovel (placing your first chest also claims the
 area around it), check land with a stick, and add friends with `/trust <name>` (build), `/containertrust`,
 `/accesstrust` or `/permissiontrust` (lets them trust others too). Run `/trust` while standing outside your claims
@@ -317,8 +321,9 @@ script sets GriefPrevention's starting amount and, once per amount, sets players
 Players also earn more with play time; admins can give more with `/adjustbonusclaimblocks <name> <amount>`. Settings: `paper/plugins/GriefPreventionData/config.yml`.
 
 Achievements earned on Panes Minecraft count in Mist like single-player ones. Single-player stats are read from the
-browser's saves; for the server, the Panes server reads Paper's `world/stats/<uuid>.json` (matched by name through
-`usercache.json`) every 30 seconds and unlocks the matching Eaglercraft achievements. Paper writes those files when
+browser's saves; for the server, the Panes server reads Paper's `world/stats/<uuid>.json` (1.8 achievements) and
+`world/advancements/<uuid>.json` (1.12 advancements), matched by name through `usercache.json`, every 30 seconds
+and unlocks the matching Eaglercraft achievements. Paper writes those files when
 it autosaves (every 5 minutes) and when a player leaves. Set `MC_PAPER_DIR` if Paper isn't in `/opt/eaglermc/paper`.
 
 ### With Ourselves (online social deduction)
