@@ -1,6 +1,7 @@
 /* Panes Store: optional apps people can install on their Panes desktop (Mist, Concord, Gleam and Settings are
  * always there). Installs are kept with the person's Panes settings, so they follow their account.
- * Also holds Imitator, the first Store app: an all-in-one emulator served by the Panes server at /imitator/. */
+ * Also holds Imitator, the first Store app: an all-in-one emulator served by the Panes server at /imitator/.
+ * Chess lives in launcher/chess.js. */
 (function () {
   'use strict';
 
@@ -17,6 +18,19 @@
         ['🖥️', 'Bigger consoles', 'PS2, PS3, Xbox, Xbox 360, GameCube, Wii and Wii U are too heavy for any browser. Imitator links the right PC emulator and streams it in with Mist PC Connect.']
       ],
       notes: 'Uses EmulatorJS and RetroArch cores (GPL-3.0). Only play games you own.'
+    },
+    {
+      id: 'chess', name: 'Chess', dev: 'Panes', category: 'Games', color: '#2e8b57',
+      tagline: 'Play chess online with anyone on Panes, or against the computer.',
+      about: 'Quick-match anyone on Panes who wants a game with the same clock, or challenge a friend by name. Every move is checked by the Panes server, clocks run fairly, and wins move your rating up the Panes leaderboard. No one to play? The computer plays at three levels, no account needed. Challenges and your turn show up as notifications even with Chess closed.',
+      features: [
+        ['⚡', 'Quick match', 'Blitz (3+2, 5 min), rapid (10 min, 15+10) or no clock at all for games over days'],
+        ['🤝', 'Challenges and rematches', 'Challenge a friend or anyone by their Panes name, pick colours, and rematch with one tap'],
+        ['🏆', 'Rated', 'An Elo rating for every player and a Panes-wide leaderboard'],
+        ['🤖', 'Play the computer', 'Easy, Medium and Hard, with take-backs. Works without an account'],
+        ['📱', 'Anywhere', 'Tap or drag to move, on a computer, tablet or phone']
+      ],
+      notes: 'Pieces by Colin M.L. Burnett (GPLv2+).'
     }
   ];
 
@@ -64,7 +78,7 @@
       var page = el('div', 'ps-page'); b.appendChild(page);
       if (current) return detail(page, CATALOG.filter(function (a) { return a.id === current; })[0]);
       // home
-      var feat = CATALOG[0], hero = el('div', 'ps-hero'); hero.style.setProperty('--c', feat.color);
+      var feat = CATALOG[CATALOG.length - 1], hero = el('div', 'ps-hero'); hero.style.setProperty('--c', feat.color);
       var ht = el('div', 'ps-htxt'); ht.appendChild(el('small', null, 'NEW IN PANES'));
       ht.appendChild(el('h1', null, feat.name)); ht.appendChild(el('p', null, feat.tagline)); ht.appendChild(btnFor(feat, true));
       hero.appendChild(ht); hero.appendChild(shell.appIcon(feat.id, 150));

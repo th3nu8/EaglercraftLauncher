@@ -2402,6 +2402,251 @@ function sweepMcStats() {
 }
 if (fs.existsSync(MC_PAPER_DIR)) { setTimeout(sweepMcStats, 5000); setInterval(sweepMcStats, 30e3); }
 
+/* ---------------- Panes Chess ----------------
+ * Online chess between anyone on Panes: quick matches (matchmaking by time control), challenges to a named player,
+ * rematches, clocks, draws, resigning and an Elo rating with a leaderboard. Every move is checked on the server with
+ * the same rules file the app uses (launcher/chess-rules.js). The app keeps one long-poll open (/api/chess/poll)
+ * and gets its whole view back whenever something that concerns the player changes. */
+let chessRulesLib = null;
+function chessRules() {
+  if (chessRulesLib) return chessRulesLib;
+  const load = file => { try { return require(file); } catch (e) { return null; } };
+  chessRulesLib = load(path.join(__dirname, 'chess-rules.js')) || load(path.join(__dirname, '..', 'launcher', 'chess-rules.js'));
+  if (!chessRulesLib) {   // only server.js was copied: use the server's own copy of the repo
+    try {
+      const src = require('child_process').execFileSync('git', ['--git-dir', PANES_GIT, 'show', 'HEAD:launcher/chess-rules.js'], { maxBuffer: 1 << 20, timeout: 10000 }).toString();
+      const m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports); chessRulesLib = m.exports;
+    } catch (e) { console.error('Panes Chess: can\'t find launcher/chess-rules.js (' + e.message + ')'); }
+  }
+  return chessRulesLib;
+}
+db.chess = db.chess || {};
+const CH = db.chess;
+CH.seq = CH.seq || 0; CH.games = CH.games || {}; CH.challenges = CH.challenges || {}; CH.ratings = CH.ratings || {};
+const CHESS_TC = { '3+2': [180e3, 2e3], '5+0': [300e3, 0], '10+0': [600e3, 0], '15+10': [900e3, 10e3], 'untimed': null };
+const CHESS_FIRST_MOVE_MS = 60e3, CHESS_UNTIMED_MOVE_MS = 7 * 864e5, CHESS_UNTIMED_FIRST_MS = 3 * 864e5;
+const chessWaiters = new Map(), chessVer = new Map(), chessSeeks = new Map(), chessLastPoll = new Map();
+const chessOpp = c => c === 'w' ? 'b' : 'w';
+function chessRating(uid) { return CH.ratings[uid] || (CH.ratings[uid] = { r: 1200, n: 0, w: 0, l: 0, d: 0 }); }
+function chessWake(uid) {
+  chessVer.set(uid, (chessVer.get(uid) || 0) + 1);
+  const set = chessWaiters.get(uid); if (set) for (const w of [...set]) w.wake();
+}
+function chessActiveTimed(uid) { return Object.values(CH.games).find(g => g.status === 'active' && g.tc && (g.w === uid || g.b === uid)); }
+function chessClockNow(g, now) {   // remaining time on each clock right now
+  const c = { w: g.clock.w, b: g.clock.b };
+  if (g.tc && g.status === 'active' && g.moves.length >= 2) c[g.moves.length % 2 ? 'b' : 'w'] -= now - g.turnAt;
+  return c;
+}
+function chessNewGame(white, black, tc, rematchOf) {
+  const t = CHESS_TC[tc], now = Date.now();
+  const g = { id: 'g' + (++CH.seq) + crypto.randomBytes(3).toString('hex'), w: white, b: black, tc: t ? tc : null,
+    moves: [], sans: [], clock: { w: t ? t[0] : 0, b: t ? t[0] : 0 }, turnAt: now, started: now, updated: now,
+    status: 'active', result: null, reason: null, drawOffer: null, rematchOf: rematchOf || null };
+  CH.games[g.id] = g;
+  // starting a timed game withdraws the players' other timed challenges (one timed game at a time)
+  for (const uid of [white, black]) {
+    chessSeeks.delete(uid);
+    if (t) for (const [id, ch] of Object.entries(CH.challenges)) if (ch.tc !== 'untimed' && ch.from === uid) { delete CH.challenges[id]; chessWake(ch.to); }
+  }
+  saveDbSoon(); chessWake(white); chessWake(black);
+  return g;
+}
+function chessEnd(g, result, reason) {
+  if (g.status !== 'active') return;
+  g.status = 'over'; g.result = result; g.reason = reason; g.drawOffer = null; g.updated = Date.now();
+  if (reason !== 'aborted') {   // Elo: K 40 for a player's first 20 games, then 20
+    const a = chessRating(g.w), b = chessRating(g.b), sa = result === '1-0' ? 1 : result === '0-1' ? 0 : 0.5;
+    const ea = 1 / (1 + Math.pow(10, (b.r - a.r) / 400));
+    const ka = a.n < 20 ? 40 : 20, kb = b.n < 20 ? 40 : 20;
+    const da = Math.round(ka * (sa - ea)), dbb = Math.round(kb * ((1 - sa) - (1 - ea)));
+    a.r += da; b.r += dbb; a.n++; b.n++;
+    if (sa === 1) { a.w++; b.l++; } else if (sa === 0) { a.l++; b.w++; } else { a.d++; b.d++; }
+    g.ratingChange = { w: da, b: dbb };
+  }
+  saveDbSoon(); chessWake(g.w); chessWake(g.b);
+}
+function chessCheckTime(g, now) {   // flags, and games where nobody made their first move
+  if (g.status !== 'active') return;
+  const turn = g.moves.length % 2 ? 'b' : 'w';
+  if (g.moves.length < 2) {
+    if (now - g.turnAt > (g.tc ? CHESS_FIRST_MOVE_MS : CHESS_UNTIMED_FIRST_MS)) chessEnd(g, null, 'aborted');
+    return;
+  }
+  if (!g.tc) { if (now - g.turnAt > CHESS_UNTIMED_MOVE_MS) chessEnd(g, turn === 'w' ? '0-1' : '1-0', 'timeout'); return; }
+  if (chessClockNow(g, now)[turn] <= 0) {
+    g.clock[turn] = 0;
+    // out of time, but a draw if the other side can't possibly checkmate
+    const R = chessRules(), game = R && R.Game.replay(g.moves), s = game && game.s;
+    let canMate = true;
+    if (s) {   // the other side has only a king, or a king and one bishop or knight
+      const them = chessOpp(turn), theirs = s.b.filter(x => x && R.color(x) === them && x.toUpperCase() !== 'K');
+      canMate = !(theirs.length === 0 || (theirs.length === 1 && /[bn]/i.test(theirs[0])));
+    }
+    chessEnd(g, !canMate ? '1/2-1/2' : turn === 'w' ? '0-1' : '1-0', !canMate ? 'timeout-draw' : 'timeout');
+  }
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const g of Object.values(CH.games)) chessCheckTime(g, now);
+  // matchmaking seeks from players who stopped polling go away
+  for (const [uid, s] of chessSeeks) if (now - (chessLastPoll.get(uid) || 0) > 45e3 && !chessWaiters.has(uid)) { chessSeeks.delete(uid); chessWake(uid); }
+  // tidy: finished games after 30 days, challenges after 2 days
+  for (const [id, g] of Object.entries(CH.games)) if (g.status === 'over' && now - g.updated > 30 * 864e5) delete CH.games[id];
+  for (const [id, c] of Object.entries(CH.challenges)) if (now - c.at > 2 * 864e5) { delete CH.challenges[id]; chessWake(c.from); chessWake(c.to); }
+}, 1000);
+function chessPlayer(uid) { const u = userById(uid); const r = chessRating(uid); return { name: u ? u.name : '?', rating: r.r, look: lookOf(uid) }; }
+function chessGameView(g, uid, now) {
+  const v = { id: g.id, white: chessPlayer(g.w), black: chessPlayer(g.b), you: g.w === uid ? 'w' : 'b', tc: g.tc || 'untimed',
+    moves: g.moves, sans: g.sans, clock: chessClockNow(g, now), running: !!(g.tc && g.status === 'active' && g.moves.length >= 2),
+    status: g.status, result: g.result, reason: g.reason, drawOffer: g.drawOffer, started: g.started, updated: g.updated, ratingChange: g.ratingChange || null, rematchOf: g.rematchOf || null };
+  if (g.status === 'active' && g.moves.length < 2) v.firstMoveBy = g.turnAt + (g.tc ? CHESS_FIRST_MOVE_MS : CHESS_UNTIMED_FIRST_MS);
+  if (g.status === 'over') {
+    const re = Object.values(CH.challenges).find(c => c.rematch === g.id);
+    if (re) v.rematch = re.from === uid ? 'sent' : 'received';
+  }
+  return v;
+}
+function chessChallengeView(c) { return { id: c.id, from: chessPlayer(c.from), to: chessPlayer(c.to), tc: c.tc, color: c.color, at: c.at, rematch: !!c.rematch }; }
+function chessView(uid) {
+  const now = Date.now(), mine = Object.values(CH.games).filter(g => g.w === uid || g.b === uid);
+  const active = mine.filter(g => g.status === 'active').sort((a, b) => b.updated - a.updated);
+  const done = mine.filter(g => g.status === 'over').sort((a, b) => b.updated - a.updated).slice(0, 12);
+  const chs = Object.values(CH.challenges);
+  const r = chessRating(uid);
+  return { ver: chessVer.get(uid) || 0, now, me: { name: (userById(uid) || {}).name, rating: r.r, played: r.n, won: r.w, lost: r.l, drawn: r.d },
+    games: active.concat(done).map(g => chessGameView(g, uid, now)),
+    incoming: chs.filter(c => c.to === uid).map(chessChallengeView), outgoing: chs.filter(c => c.from === uid).map(chessChallengeView),
+    seeking: chessSeeks.has(uid) ? chessSeeks.get(uid).tc : null,
+    seekers: [...chessSeeks.values()].reduce((o, s) => { o[s.tc] = (o[s.tc] || 0) + 1; return o; }, {}) };
+}
+function chessPoll(uid, since, res) {
+  chessLastPoll.set(uid, Date.now());
+  if ((chessVer.get(uid) || 0) !== since) return send(res, 200, chessView(uid));
+  let set = chessWaiters.get(uid); if (!set) { set = new Set(); chessWaiters.set(uid, set); }
+  const w = { wake: () => finish() }, timer = setTimeout(() => finish(), 25000);
+  function finish() {
+    clearTimeout(timer); set.delete(w); if (!set.size) chessWaiters.delete(uid);
+    chessLastPoll.set(uid, Date.now());
+    if (!res.writableEnded) send(res, 200, chessView(uid));
+  }
+  set.add(w);
+  res.on('close', () => { clearTimeout(timer); set.delete(w); if (!set.size) chessWaiters.delete(uid); });
+}
+function chessAccept(c) {
+  delete CH.challenges[c.id];
+  const color = c.color === 'w' || c.color === 'b' ? c.color : (crypto.randomInt(2) ? 'w' : 'b');
+  const white = color === 'w' ? c.from : c.to, black = color === 'w' ? c.to : c.from;
+  return chessNewGame(white, black, c.tc, c.rematch || null);
+}
+async function chessRoute(req, res, p, user) {
+  chessLastPoll.set(user.id, Date.now());   // any chess request counts as being around (matchmaking)
+  if (req.method === 'GET' && p === '/api/chess/leaderboard') {
+    const rows = Object.entries(CH.ratings).filter(([, r]) => r.n > 0).map(([uid, r]) => ({ uid, r })).sort((a, b) => b.r.r - a.r.r);
+    const me = rows.findIndex(x => x.uid === user.id);
+    return send(res, 200, { top: rows.slice(0, 25).map((x, i) => { const u = userById(x.uid); return { rank: i + 1, name: u ? u.name : '?', rating: x.r.r, played: x.r.n, won: x.r.w, look: lookOf(x.uid) }; }).filter(x => x.name !== '?'),
+      me: me >= 0 ? me + 1 : null });
+  }
+  if (req.method !== 'POST') return fail(res, 405, 'Method not allowed.');
+  let body; try { body = await readJson(req, 8192); } catch (e) { return fail(res, 400, 'Bad request.'); }
+  if (p === '/api/chess/poll') return chessPoll(user.id, +body.since || 0, res);
+  if (!chessRules()) return fail(res, 503, 'Chess isn’t set up on this server yet.');
+  const uid = user.id, ok = () => send(res, 200, chessView(uid));
+  if (ccRateLimited('chess:' + uid, 40, 10e3)) return fail(res, 429, 'Slow down a little.');
+
+  if (p === '/api/chess/seek') {
+    const tc = String(body.tc || '');
+    if (!(tc in CHESS_TC)) return fail(res, 400, 'Pick a time control.');
+    if (tc !== 'untimed' && chessActiveTimed(uid)) return fail(res, 409, 'Finish your game first.');
+    const other = [...chessSeeks.entries()].find(([o, s]) => o !== uid && s.tc === tc && (Date.now() - (chessLastPoll.get(o) || 0) < 45e3 || chessWaiters.has(o)));
+    if (other) { chessNewGame(...(crypto.randomInt(2) ? [uid, other[0]] : [other[0], uid]), tc); return ok(); }
+    chessSeeks.set(uid, { tc, at: Date.now() });
+    for (const o of chessSeeks.keys()) if (o !== uid) chessWake(o);   // others see someone waiting
+    chessWake(uid); return ok();
+  }
+  if (p === '/api/chess/unseek') { chessSeeks.delete(uid); for (const o of chessSeeks.keys()) chessWake(o); chessWake(uid); return ok(); }
+
+  if (p === '/api/chess/challenge') {
+    const to = userByName(body.to), tc = String(body.tc || ''), color = ['w', 'b'].includes(body.color) ? body.color : 'random';
+    if (!to) return fail(res, 404, 'There’s nobody on Panes called that.');
+    if (to.id === uid) return fail(res, 400, 'You can’t challenge yourself. Try the computer!');
+    if (!(tc in CHESS_TC)) return fail(res, 400, 'Pick a time control.');
+    if (Object.values(CH.challenges).filter(c => c.from === uid).length >= 10) return fail(res, 429, 'You have 10 challenges waiting already.');
+    if (Object.values(CH.challenges).some(c => c.from === uid && c.to === to.id)) return fail(res, 409, 'You’ve already challenged ' + to.name + '.');
+    // they challenged us with the same settings? Then just start
+    const mutual = Object.values(CH.challenges).find(c => c.from === to.id && c.to === uid && c.tc === tc);
+    if (mutual) { chessAccept(mutual); return ok(); }
+    const id = 'c' + (++CH.seq) + crypto.randomBytes(3).toString('hex');
+    CH.challenges[id] = { id, from: uid, to: to.id, tc, color, at: Date.now() };
+    saveDbSoon(); chessWake(uid); chessWake(to.id); return ok();
+  }
+  if (p === '/api/chess/answer' || p === '/api/chess/cancel') {
+    const c = CH.challenges[String(body.id || '')];
+    if (!c || (p === '/api/chess/answer' ? c.to : c.from) !== uid) { chessWake(uid); return fail(res, 404, 'That challenge is gone.'); }
+    if (p === '/api/chess/answer' && body.accept) {
+      if (c.tc !== 'untimed' && (chessActiveTimed(uid) || chessActiveTimed(c.from))) return fail(res, 409, chessActiveTimed(uid) ? 'Finish your game first.' : 'They’re in a game right now.');
+      chessAccept(c); return ok();
+    }
+    delete CH.challenges[c.id]; saveDbSoon(); chessWake(c.from); chessWake(c.to); return ok();
+  }
+
+  const g = CH.games[String(body.game || '')];
+  if (!g || (g.w !== uid && g.b !== uid)) return fail(res, 404, 'No such game.');
+  const me = g.w === uid ? 'w' : 'b', now = Date.now();
+  chessCheckTime(g, now);
+
+  if (p === '/api/chess/rematch') {
+    if (g.status !== 'over') return fail(res, 409, 'The game isn’t over.');
+    const opp = me === 'w' ? g.b : g.w;
+    const theirs = Object.values(CH.challenges).find(c => c.rematch === g.id && c.from === opp);
+    if (theirs) { chessAccept(theirs); return ok(); }
+    if (!Object.values(CH.challenges).some(c => c.rematch === g.id)) {
+      const id = 'c' + (++CH.seq) + crypto.randomBytes(3).toString('hex');
+      CH.challenges[id] = { id, from: uid, to: opp, tc: g.tc || 'untimed', color: me === 'w' ? 'b' : 'w', at: now, rematch: g.id };
+      saveDbSoon(); chessWake(uid); chessWake(opp);
+    }
+    return ok();
+  }
+  if (g.status !== 'active') return ok();
+
+  if (p === '/api/chess/move') {
+    const turn = g.moves.length % 2 ? 'b' : 'w';
+    if (turn !== me || +body.ply !== g.moves.length) return ok();   // not your turn or out of date: here's the current game
+    const game = chessRules().Game.replay(g.moves);
+    const sn = game && game.move(String(body.move || ''));
+    if (!sn) return fail(res, 400, 'That move isn’t allowed.');
+    if (g.tc && g.moves.length >= 2) {
+      g.clock[me] -= now - g.turnAt;
+      if (g.clock[me] <= 0) { chessCheckTime(g, now); return ok(); }
+      g.clock[me] += CHESS_TC[g.tc][1];
+    }
+    g.moves.push(game.moves[game.moves.length - 1]); g.sans.push(sn);
+    g.turnAt = now; g.updated = now;
+    if (g.drawOffer && g.drawOffer !== me) g.drawOffer = null;   // moving declines their offer
+    const st = game.status();
+    if (st) chessEnd(g, st.result, st.reason);
+    else { saveDbSoon(); chessWake(g.w); chessWake(g.b); }
+    return ok();
+  }
+  if (p === '/api/chess/resign') {
+    if (g.moves.length < 2) chessEnd(g, null, 'aborted');
+    else chessEnd(g, me === 'w' ? '0-1' : '1-0', 'resigned');
+    return ok();
+  }
+  if (p === '/api/chess/abort') {
+    if (g.moves.length >= 2) return fail(res, 409, 'It’s too late to abort; you can resign.');
+    chessEnd(g, null, 'aborted'); return ok();
+  }
+  if (p === '/api/chess/draw') {
+    const a = String(body.action || '');
+    if (a === 'accept' && g.drawOffer === chessOpp(me)) chessEnd(g, '1/2-1/2', 'agreed');
+    else if (a === 'decline' && g.drawOffer === chessOpp(me)) { g.drawOffer = null; chessWake(g.w); chessWake(g.b); }
+    else if (a === 'offer' && !g.drawOffer && g.moves.length >= 2) { g.drawOffer = me; chessWake(g.w); chessWake(g.b); }
+    return ok();
+  }
+  return fail(res, 404, 'Not found.');
+}
+
 /* ---------------- routes ---------------- */
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -2985,6 +3230,8 @@ async function handle(req, res) {
   }
 
   /* ----- social ----- */
+  if (p.startsWith('/api/chess/')) return chessRoute(req, res, p, user);
+
   if (req.method === 'GET' && p === '/api/social') {
     if (isOwnerId(user.id) ? ensureOwnerFriends() : ensureOwnerFriend(user.id)) saveDbSoon();
     const me = soc(user.id);

@@ -1591,6 +1591,8 @@
     if (appStore) shell.registerApp({ id: 'store', name: 'Panes Store', open: function (arg) { return appStore.open(arg); }, reopen: function (w, arg) { appStore.reopen(w, arg); } });
     var imitator = window.PanesImitator ? PanesImitator({ el: el, toast: toast, shell: shell, server: function () { return engine ? engine.server : (settings.server || defaultServer()); } }) : null;
     if (imitator) shell.registerApp({ id: 'imitator', name: 'Imitator', optional: true, multi: false, open: function () { return imitator.open(); } });
+    var chess = window.PanesChess && window.PanesChessRules ? PanesChess({ el: el, toast: toast, shell: shell, getEngine: function () { return engine; }, social: function () { return social; } }) : null;
+    if (chess) { shell.registerApp({ id: 'chess', name: 'Chess', optional: true, multi: false, open: function (arg) { return chess.open(arg); }, reopen: function (w, arg) { chess.reopen(w, arg); } }); chess.start(); }
     if (concord) concord.start();
   }
 
