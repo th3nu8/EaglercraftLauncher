@@ -304,10 +304,14 @@ nginx moves it into the `Authorization` header and keeps it out of the logs. No 
 or a username other than the ticket's Panes name, and the player is turned away.
 
 Players can also join from any other Eaglercraft 1.8 client at `wss://<your domain>/mc`. With no ticket, PanesAuth turns
-on EaglerXServer's password screen (`enable_authentication_events`, set by the setup script): the client asks for the
-Panes password of the name they're joining with, and the Panes server checks it (`POST /api/mc/password`, which needs
-the ticket secret). If no Panes account has that name and sign-ups are open, the password they type makes a new Panes
-account with it (6+ characters), which then works in Panes too. Wrong passwords are limited to 20 tries per name and per
+on EaglerXServer's password screen (`enable_authentication_events`, set by the setup script) in Eaglercraft's
+`EAGLER_SHA256` challenge-response mode: the client hashes the Panes password with the account's salt and a one-time
+challenge, and the Panes server checks the answer (`POST /api/mc/password`, which needs the ticket secret). The
+password itself never leaves the player's browser, and clients don't show a "plaintext" warning. The Panes server
+keeps, per account, a random salt and the salted verifier encrypted with `eagler-auth.key` in its data folder; it is
+set up whenever someone signs in to Panes, signs up or changes their password (Panes only ever receives hashes of
+the password). Accounts are made in Panes; an account that hasn't signed in to Panes since this was added is asked to
+do that once. Wrong passwords are limited to 20 tries per name and per
 IP every 10 minutes. A Panes name longer than 16 characters is joined with its first 16.
 
 Land claims come from [GriefPrevention3D](https://github.com/castledking/GriefPrevention3D) (a GriefPrevention

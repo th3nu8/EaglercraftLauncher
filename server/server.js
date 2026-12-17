@@ -175,6 +175,69 @@ async function setPassword(user, pwh) {
   user.salt = crypto.randomBytes(16).toString('hex');
   user.hash = (await scrypt(pwh, user.salt)).toString('hex');
   user.pv = 2;
+  delete user.eag;   // the game sign-in verifier belongs to the old password
+}
+
+/* Game sign-in from Eaglercraft clients (PanesAuth) uses Eaglercraft's EAGLER_SHA256 challenge-response, so the
+ * password never travels to the Minecraft server. The client proves it knows
+ *   h1 = SHA256(len16 | password as UTF-16BE | SALT_SAVE)
+ * by answering SHA256(SHA256(h1 | salt | SALT_BASE) | challenge | SALT_BASE). Panes keeps, per account, a random salt
+ * and base = SHA256(h1 | salt | SALT_BASE), encrypted with a key that never leaves this server's data folder.
+ * h1 is worked out in the browser when someone signs in to Panes (only it is sent, never the password), or here
+ * on the rare sign-in that still sends the typed password. */
+const EAG_SALT_SAVE = Buffer.from([49, 25, 39, 38, 253, 85, 70, 245, 71, 150, 253, 206, 4, 26, 198, 249, 145, 251, 232, 174, 186, 98, 27, 232, 55, 144, 83, 21, 36, 55, 170, 118]);
+const EAG_SALT_BASE = Buffer.from([117, 43, 1, 112, 75, 3, 188, 61, 121, 31, 34, 181, 234, 31, 247, 72, 12, 168, 138, 45, 143, 77, 118, 245, 187, 242, 188, 219, 160, 235, 235, 68]);
+const EAG_H1_RE = /^[0-9a-f]{64}$/;
+function eagH1(pw) {
+  pw = String(pw);
+  const b = Buffer.alloc(2 + pw.length * 2);
+  b.writeUInt16BE(pw.length & 0xFFFF, 0);
+  for (let i = 0; i < pw.length; i++) b.writeUInt16BE(pw.charCodeAt(i), 2 + i * 2);
+  return crypto.createHash('sha256').update(b).update(EAG_SALT_SAVE).digest('hex');
+}
+let eagKeyCache = null;
+function eagKey() {
+  if (eagKeyCache) return eagKeyCache;
+  const f = path.join(DATA_DIR, 'eagler-auth.key');
+  try { const k = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'hex'); if (k.length === 32) return (eagKeyCache = k); } catch (e) { /* make one */ }
+  const k = crypto.randomBytes(32);
+  fs.writeFileSync(f, k.toString('hex') + '\n', { mode: 0o600 });
+  return (eagKeyCache = k);
+}
+function eagSeal(buf) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', eagKey(), iv);
+  const ct = Buffer.concat([c.update(buf), c.final()]);
+  return [iv, c.getAuthTag(), ct].map(x => x.toString('base64')).join('.');
+}
+function eagOpen(s) {
+  try {
+    const [iv, tag, ct] = String(s).split('.').map(x => Buffer.from(x, 'base64'));
+    const d = crypto.createDecipheriv('aes-256-gcm', eagKey(), iv); d.setAuthTag(tag);
+    return Buffer.concat([d.update(ct), d.final()]);
+  } catch (e) { return null; }
+}
+/** Store the game sign-in verifier from h1 (hex). Returns true if it changed. */
+function setEagler(user, h1) {
+  if (!EAG_H1_RE.test(String(h1 || ''))) return false;
+  if (user.eag) {
+    const base = eagOpen(user.eag.base);
+    const want = crypto.createHash('sha256').update(Buffer.from(h1, 'hex')).update(Buffer.from(user.eag.salt, 'hex')).update(EAG_SALT_BASE).digest();
+    if (base && base.length === 32 && crypto.timingSafeEqual(base, want)) return false;
+  }
+  const salt = crypto.randomBytes(32);
+  const base = crypto.createHash('sha256').update(Buffer.from(h1, 'hex')).update(salt).update(EAG_SALT_BASE).digest();
+  user.eag = { salt: salt.toString('hex'), base: eagSeal(base) };
+  return true;
+}
+/** Check an EAGLER_SHA256 answer: salting = stored salt (32) + challenge (32), response 32 bytes. */
+function checkEagler(user, saltingHex, responseHex) {
+  if (!user || !user.eag || !/^[0-9a-f]{128}$/.test(String(saltingHex)) || !/^[0-9a-f]{64}$/.test(String(responseHex))) return false;
+  const salting = Buffer.from(saltingHex, 'hex');
+  if (!crypto.timingSafeEqual(salting.subarray(0, 32), Buffer.from(user.eag.salt, 'hex'))) return false;
+  const base = eagOpen(user.eag.base);
+  if (!base || base.length !== 32) return false;
+  const want = crypto.createHash('sha256').update(base).update(salting.subarray(32)).update(EAG_SALT_BASE).digest();
+  return crypto.timingSafeEqual(want, Buffer.from(responseHex, 'hex'));
 }
 // -> { ok } or { ok: false, legacy: true } when the account still needs the typed password once
 async function checkPassword(user, key, pw, pwh) {
@@ -188,7 +251,7 @@ async function checkPassword(user, key, pw, pwh) {
   if (!pw) return { ok: false, legacy: true };
   const h = await scrypt(pw, user.salt);
   if (!crypto.timingSafeEqual(h, Buffer.from(user.hash, 'hex'))) return { ok: false };
-  await setPassword(user, await prehash(pw, key)); await saveDb();
+  await setPassword(user, await prehash(pw, key)); setEagler(user, eagH1(pw)); await saveDb();
   return { ok: true };
 }
 
@@ -2709,6 +2772,7 @@ async function handle(req, res) {
       if (db.users[key]) return fail(res, 409, 'That username is taken.');
       const user = { id: crypto.randomUUID(), name, created: Date.now() };
       await setPassword(user, PWH_RE.test(pwh) ? pwh : await prehash(pw, key));
+      setEagler(user, EAG_H1_RE.test(String(body.eag || '')) ? String(body.eag) : (pw ? eagH1(pw) : ''));
       if (db.users[key]) return fail(res, 409, 'That username is taken.');
       db.users[key] = user;
       if (isOwnerId(user.id)) ensureOwnerFriends(); else ensureOwnerFriend(user.id);
@@ -2727,6 +2791,8 @@ async function handle(req, res) {
     if (chk.legacy) return send(res, 428, { error: 'Send the password once to upgrade this account.', legacy: true });
     if (!chk.ok) return fail(res, 401, 'Wrong username or password.');
     if (user.banned) return fail(res, 403, 'This account has been banned.');
+    // keep the game sign-in verifier in step with the password they just proved
+    if (setEagler(user, EAG_H1_RE.test(String(body.eag || '')) ? String(body.eag) : (pw ? eagH1(pw) : ''))) await saveDb();
     const token = await newSession(user.id);
     return send(res, 200, { token, user: { name: user.name }, save: publicMeta(db.saves[user.id]), admin: isAdmin(user), announcement: currentAnnouncement() });
   }
@@ -2734,8 +2800,9 @@ async function handle(req, res) {
   if (req.method === 'GET' && p === '/api/announcement') return send(res, 200, { announcement: currentAnnouncement() });
 
   /* Panes Minecraft password sign-in, for players who join from a regular Eaglercraft client instead of Mist.
-   * Only PanesAuth calls this (it sends the ticket secret). mode "check": is there a Panes account for this
-   * Minecraft name? mode "login": check the password, or make the account if the name is free (sign-up).
+   * Only PanesAuth calls this (it sends the ticket secret). The password never reaches it: the game uses
+   * EAGLER_SHA256 challenge-response (see setEagler). mode "check": is there a Panes account for this Minecraft
+   * name, and the salt for its challenge. mode "verify": check the client's answer to the challenge.
    * Minecraft names are Panes names cut to 16 characters, so a longer Panes name is found by its first 16. */
   if (req.method === 'POST' && p === '/api/mc/password') {
     const given = Buffer.from(String(req.headers['x-mc-secret'] || '')), want = Buffer.from(mcSecret());
@@ -2746,30 +2813,22 @@ async function handle(req, res) {
     const lower = mcName.toLowerCase();
     let user = db.users[lower] || null;
     if (!user) { const hits = Object.values(db.users).filter(u => u.name.length > 16 && u.name.slice(0, 16).toLowerCase() === lower); if (hits.length === 1) user = hits[0]; }
-    if (mode === 'check') return send(res, 200, { ok: true, exists: !!user, name: user ? user.name : mcName, banned: !!(user && user.banned), signups: ALLOW_SIGNUPS && !storageError });
-    if (mode !== 'login') return fail(res, 400, 'Bad request.');
-    if (rateLimited('mcip:' + ip) || rateLimited('mcname:' + lower)) return send(res, 200, { ok: false, reason: 'slow-down', message: 'Too many tries. Wait 10 minutes and try again.' });
-    const pw = String(body.password || '');
-    if (user) {
-      const chk = await checkPassword(user, user.name.toLowerCase(), pw, '');
-      if (!chk.ok) return send(res, 200, { ok: false, reason: 'wrong-password', message: 'Wrong password for the Panes account ' + user.name + '.' });
-      if (user.banned) return send(res, 200, { ok: false, reason: 'banned', message: 'This Panes account has been banned.' });
-      return send(res, 200, { ok: true, name: user.name, created: false });
+    const site = (mailConfig() || {}).publicUrl || process.env.PUBLIC_URL || '';
+    if (mode === 'check') {
+      if (!user) return send(res, 200, { ok: true, exists: false, name: mcName,
+        message: 'There\'s no Panes account called ' + mcName + '. Make one in Panes' + (site ? ' (' + site + ')' : '') + ', then join with that name.' });
+      if (user.banned) return send(res, 200, { ok: true, exists: true, name: user.name, banned: true });
+      if (!user.eag) return send(res, 200, { ok: true, exists: true, name: user.name, salt: null,
+        message: 'Sign in to Panes once as ' + user.name + (site ? ' at ' + site : '') + ' to turn on password sign-in from other Eaglercraft clients.' });
+      return send(res, 200, { ok: true, exists: true, name: user.name, salt: user.eag.salt });
     }
-    // no account by that name: sign up, with the same rules as signing up in Panes
-    if (!ALLOW_SIGNUPS || storageError) return send(res, 200, { ok: false, reason: 'no-signups', message: 'There\'s no Panes account called ' + mcName + ', and sign-ups are closed.' });
-    if (mcName.length < 3) return send(res, 200, { ok: false, reason: 'bad-name', message: 'Panes names need at least 3 characters. Pick a longer Minecraft name.' });
-    if (pw.length < 6 || pw.length > 200) return send(res, 200, { ok: false, reason: 'short-password', message: 'To make your Panes account, use a password of at least 6 characters.' });
-    const created = { id: crypto.randomUUID(), name: mcName, created: Date.now() };
-    await setPassword(created, await prehash(pw, lower));
-    if (db.users[lower]) return send(res, 200, { ok: false, reason: 'taken', message: 'Someone just took that name. Try again.' });
-    db.users[lower] = created;
-    if (isOwnerId(created.id)) ensureOwnerFriends(); else ensureOwnerFriend(created.id);
-    await saveDb();
-    if (storageError) { delete db.users[lower]; return send(res, 200, { ok: false, reason: 'storage', message: 'Panes can\'t save new accounts right now.' }); }
-    checkAch(created.id);
-    console.log('Panes Minecraft: new account ' + mcName + ' signed up from the game');
-    return send(res, 200, { ok: true, name: mcName, created: true });
+    if (mode !== 'verify') return fail(res, 400, 'Bad request.');
+    if (rateLimited('mcip:' + ip) || rateLimited('mcname:' + lower)) return send(res, 200, { ok: false, reason: 'slow-down', message: 'Too many tries. Wait 10 minutes and try again.' });
+    if (!user || !checkEagler(user, String(body.salting || ''), String(body.response || ''))) {
+      return send(res, 200, { ok: false, reason: 'wrong-password', message: user ? 'Wrong password for the Panes account ' + user.name + '.' : 'There\'s no Panes account called ' + mcName + '.' });
+    }
+    if (user.banned) return send(res, 200, { ok: false, reason: 'banned', message: 'This Panes account has been banned.' });
+    return send(res, 200, { ok: true, name: user.name, created: false });
   }
 
   // the browser service checks a ticket (never called by players: it needs the shared secret)
@@ -3176,6 +3235,7 @@ async function handle(req, res) {
     const pw = String(body.password || ''), newH = String(body.passwordH || '');
     if (!PWH_RE.test(newH) && (pw.length < 6 || pw.length > 200)) return fail(res, 400, 'Password must be at least 6 characters.');
     await setPassword(user, PWH_RE.test(newH) ? newH : await prehash(pw, key));
+    setEagler(user, EAG_H1_RE.test(String(body.eag || '')) ? String(body.eag) : (pw ? eagH1(pw) : ''));
     for (const [k, s] of Object.entries(db.sessions)) if (s.uid === user.id) delete db.sessions[k];
     const token = await newSession(user.id);
     return send(res, 200, { token });

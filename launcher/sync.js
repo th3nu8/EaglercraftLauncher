@@ -17,6 +17,23 @@ window.EaglerSync = (function () {
     }).catch(function () { return null; });
   }
 
+  /* Eaglercraft's EAGLER_SHA256 password hash: SHA256(length | password as UTF-16 | SALT_SAVE). Panes keeps a salted,
+   * encrypted verifier made from it so Eaglercraft clients can sign in to Panes Minecraft without ever sending
+   * the password (challenge-response). Resolves null without WebCrypto. */
+  var EAG_SALT_SAVE = [49, 25, 39, 38, 253, 85, 70, 245, 71, 150, 253, 206, 4, 26, 198, 249, 145, 251, 232, 174, 186, 98, 27, 232, 55, 144, 83, 21, 36, 55, 170, 118];
+  function eagH1(pw) {
+    var c = window.crypto && window.crypto.subtle;
+    if (!c) return Promise.resolve(null);
+    pw = String(pw);
+    var n = pw.length, b = new Uint8Array(2 + n * 2 + 32);
+    b[0] = (n >> 8) & 255; b[1] = n & 255;
+    for (var i = 0; i < n; i++) { var cc = pw.charCodeAt(i); b[2 + i * 2] = (cc >> 8) & 255; b[3 + i * 2] = cc & 255; }
+    b.set(EAG_SALT_SAVE, 2 + n * 2);
+    return c.digest('SHA-256', b).then(function (d) {
+      return Array.prototype.map.call(new Uint8Array(d), function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
+    }).catch(function () { return null; });
+  }
+
   var DB_INCLUDE = /eagler/i;
   var DB_EXCLUDE = /resource.?packs?/i;      // resource packs are big and re-downloadable
   var LS_INCLUDE = /eagler/i;
@@ -370,9 +387,12 @@ window.EaglerSync = (function () {
     auth: function (kind, username, password) {
       var self = this, path = kind === 'register' ? '/api/register' : '/api/login';
       if (kind === 'register' && (password.length < 6 || password.length > 200)) return Promise.reject(new Error('Password must be at least 6 characters.'));
-      return prehash(username, password).then(function (h) {
-        // Only the derived key is sent. Old accounts need the typed password once (server answers 428) to upgrade.
-        return self.api('POST', path, { json: h ? { username: username, pwh: h } : { username: username, password: password } }).catch(function (e) {
+      return Promise.all([prehash(username, password), eagH1(password)]).then(function (hs) {
+        var h = hs[0], eag = hs[1];
+        // Only derived keys are sent. Old accounts need the typed password once (server answers 428) to upgrade.
+        var j = h ? { username: username, pwh: h } : { username: username, password: password };
+        if (eag) j.eag = eag;
+        return self.api('POST', path, { json: j }).catch(function (e) {
           if (e.status === 428 && h) return self.api('POST', path, { json: { username: username, pwh: h, password: password } });
           throw e;
         });
@@ -390,10 +410,11 @@ window.EaglerSync = (function () {
     changePassword: function (current, password) {
       var self = this, u = this.user || '';
       if (password.length < 6 || password.length > 200) return Promise.reject(new Error('Password must be at least 6 characters.'));
-      return Promise.all([prehash(u, current), prehash(u, password)]).then(function (h) {
+      return Promise.all([prehash(u, current), prehash(u, password), eagH1(password)]).then(function (h) {
         var j = h[0] && h[1] ? { currentH: h[0], passwordH: h[1] } : { current: current, password: password };
+        if (h[2]) j.eag = h[2];
         return self.api('POST', '/api/password', { json: j }).catch(function (e) {
-          if (e.status === 428 && h[0] && h[1]) return self.api('POST', '/api/password', { json: { current: current, currentH: h[0], passwordH: h[1] } });
+          if (e.status === 428 && h[0] && h[1]) return self.api('POST', '/api/password', { json: { current: current, currentH: h[0], passwordH: h[1], eag: h[2] || undefined } });
           throw e;
         });
       }).then(function (d) {

@@ -36,8 +36,10 @@ import net.md_5.bungee.event.EventHandler;
  * as the Authorization header, and the player goes straight in as their Panes name.
  *
  * From any other Eaglercraft client: no ticket, so the client's password screen asks for the Panes password of the
- * name they're joining with (EaglerXServer's authentication events, plaintext over the wss connection). The Panes
- * server checks it; if nobody has that name yet, the password they type makes them a new Panes account.
+ * name they're joining with. It uses Eaglercraft's EAGLER_SHA256 challenge-response: Panes hands out the account's
+ * salt, this plugin adds a one-time challenge, the client answers with a hash of both and its password, and the
+ * Panes server checks the answer. The password itself never leaves the player's browser. (Accounts are made in
+ * Panes; the verifier is set up when someone signs in to Panes.)
  *
  * Every login is then checked again: it needs a valid ticket for that name, or a password sign-in for that name.
  */
@@ -69,7 +71,7 @@ public class PanesAuth extends Plugin implements Listener {
 	@Override
 	public void onDisable() { pool.shutdownNow(); }
 
-	/* ---------- 1. On connect: a Mist ticket skips the password; otherwise ask for one ---------- */
+	/* ---------- 1. On connect: a Mist ticket skips the password; otherwise a password challenge ---------- */
 	@EventHandler
 	public void onAuthCheck(EaglercraftAuthCheckRequiredEvent event) {
 		if (Tickets.verify(ticketOf(event.getPendingConnection()), secret, now()) != null) {
@@ -79,53 +81,65 @@ public class PanesAuth extends Plugin implements Listener {
 		final String name = str(event.getAuthUsername());
 		event.setNicknameSelectionEnabled(false);
 		event.setEnableCookieAuth(false);
-		event.setUseAuthType(EnumAuthType.PLAINTEXT);
+		// challenge-response: the client hashes the password with our salt and a one-time challenge; the password
+		// itself never leaves the player's browser (no "plaintext" warning either)
+		event.setUseAuthType(EnumAuthType.EAGLER_SHA256);
 		event.registerIntent(this);
 		pool.submit(() -> {
 			try {
 				String r = post("{\"mode\":\"check\",\"name\":" + json(name) + "}");
+				String salt = r == null ? "" : strField(r, "salt");
 				if (r == null) {
-					event.setAuthRequired(EnumAuthResponse.REQUIRE);
-					event.setAuthMessage("Enter your Panes password.");
+					event.setAuthRequired(EnumAuthResponse.DENY);
+					event.setKickMessage("§cCouldn't reach Panes to sign you in. Try again in a minute.");
 				} else if (!bool(r, "ok")) {
 					event.setAuthRequired(EnumAuthResponse.DENY);
 					event.setKickMessage("§c" + strField(r, "message"));
-				} else if (bool(r, "exists")) {
-					if (bool(r, "banned")) {
-						event.setAuthRequired(EnumAuthResponse.DENY);
-						event.setKickMessage("§cThe Panes account " + strField(r, "name") + " has been banned.");
-					} else {
-						event.setAuthRequired(EnumAuthResponse.REQUIRE);
-						event.setAuthMessage("Panes Minecraft: enter the Panes password for " + strField(r, "name") + ".");
-					}
-				} else if (bool(r, "signups")) {
-					event.setAuthRequired(EnumAuthResponse.REQUIRE);
-					event.setAuthMessage("Nobody on Panes is called " + name + " yet. Choose a password (6+ characters) to make "
-							+ name + " your Panes account. You'll use it to sign in to Panes too.");
-				} else {
+				} else if (!bool(r, "exists")) {
 					event.setAuthRequired(EnumAuthResponse.DENY);
-					event.setKickMessage("§cThere's no Panes account called " + name + ", and sign-ups are closed.");
+					event.setKickMessage("§c" + strField(r, "message"));
+				} else if (bool(r, "banned")) {
+					event.setAuthRequired(EnumAuthResponse.DENY);
+					event.setKickMessage("§cThe Panes account " + strField(r, "name") + " has been banned.");
+				} else if (!salt.matches("[0-9a-f]{64}")) {
+					event.setAuthRequired(EnumAuthResponse.DENY);
+					event.setKickMessage("§c" + strField(r, "message"));
+				} else {
+					byte[] salting = new byte[64];
+					System.arraycopy(hex(salt), 0, salting, 0, 32);
+					byte[] challenge = new byte[32];
+					RNG.nextBytes(challenge);
+					System.arraycopy(challenge, 0, salting, 32, 32);
+					event.setSaltingData(salting);
+					event.setAuthRequired(EnumAuthResponse.REQUIRE);
+					event.setAuthMessage("Panes Minecraft: enter the Panes password for " + strField(r, "name") + ".");
 				}
 			} catch (Throwable t) {
-				event.setAuthRequired(EnumAuthResponse.REQUIRE);
-				event.setAuthMessage("Enter your Panes password.");
+				event.setAuthRequired(EnumAuthResponse.DENY);
+				event.setKickMessage("§cCouldn't sign you in. Try again in a minute.");
+				getLogger().warning("Sign-in check for " + name + " failed: " + t);
 			} finally {
 				event.completeIntent(this);
 			}
 		});
 	}
 
-	/* ---------- 2. The password they typed: sign in, or sign up if the name is free ---------- */
+	/* ---------- 2. The client's answer to the challenge: Panes checks it ---------- */
 	@EventHandler
 	public void onPassword(EaglercraftAuthPasswordEvent event) {
 		final String name = str(event.getAuthUsername());
-		final String password = str(event.getAuthPasswordDataResponse());
+		final byte[] response = event.getAuthPasswordDataResponse();
+		final byte[] salting = event.getAuthSaltingData();
 		final IEaglerLoginConnection conn = event.getLoginConnection();
 		final String addr = String.valueOf(conn.getRealAddress());
+		if (event.getAuthType() != EnumAuthType.EAGLER_SHA256 || response == null || response.length != 32 || salting == null || salting.length != 64) {
+			event.setLoginDenied("§cThis Eaglercraft client can't sign in to Panes. Join from Mist in Panes instead.");
+			return;
+		}
 		event.registerIntent(this);
 		pool.submit(() -> {
 			try {
-				String r = post("{\"mode\":\"login\",\"name\":" + json(name) + ",\"password\":" + json(password) + ",\"ip\":" + json(addr) + "}");
+				String r = post("{\"mode\":\"verify\",\"name\":" + json(name) + ",\"salting\":\"" + toHex(salting) + "\",\"response\":\"" + toHex(response) + "\",\"ip\":" + json(addr) + "}");
 				if (r == null) { event.setLoginDenied("§cCouldn't reach Panes to check your password. Try again in a minute."); return; }
 				if (!bool(r, "ok")) { event.setLoginDenied("§c" + strField(r, "message")); getLogger().info("Password sign-in refused for " + name + ": " + strField(r, "reason")); return; }
 				String mine = Tickets.minecraftName(strField(r, "name"));
@@ -134,7 +148,7 @@ public class PanesAuth extends Plugin implements Listener {
 				if (signedInAs != null) { try { conn.set(signedInAs, mine); } catch (Throwable t) { /* backup below */ } }
 				recent.put(addr + "|" + mine.toLowerCase(), new Object[] { mine, System.currentTimeMillis() + 120000L });
 				event.setLoginAllowed();
-				getLogger().info((bool(r, "created") ? "New Panes account " : "Password sign-in for ") + mine + " from the game");
+				getLogger().info("Password sign-in for " + mine + " from the game");
 			} catch (Throwable t) {
 				event.setLoginDenied("§cCouldn't check your password. Try again in a minute.");
 				getLogger().warning("Password sign-in for " + name + " failed: " + t);
@@ -177,6 +191,9 @@ public class PanesAuth extends Plugin implements Listener {
 
 	/* ---------- helpers ---------- */
 	private static long now() { return System.currentTimeMillis() / 1000L; }
+	private static final java.security.SecureRandom RNG = new java.security.SecureRandom();
+	private static byte[] hex(String h) { byte[] b = new byte[h.length() / 2]; for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16); return b; }
+	private static String toHex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x & 255)); return s.toString(); }
 	private static String str(byte[] b) { return b == null ? "" : new String(b, StandardCharsets.UTF_8); }
 
 	private static String ticketOf(IEaglerConnection conn) {
