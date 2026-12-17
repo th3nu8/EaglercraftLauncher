@@ -139,6 +139,48 @@ add_server skyblock 25570 '&bPanes SkyBlock'
 awk 'BEGIN{skip=0} /^  priorities:/ {print; print "  - hub"; print "  - main"; skip=1; next} skip && /^  - / {next} {skip=0; print}' "$C" > "$C.new" && mv "$C.new" "$C"
 chown -R minecraft:minecraft "$DIR"
 
+# --- NPC skins: SkyBlock's NPCs wear skins served by the Panes server (images/skins in the repo). EaglerXServer only
+# downloads skins from hosts on its list, so 127.0.0.1 (the Panes server, on this machine) is added to it. ---
+mkdir -p "$DIR/skyblock/plugins/PanesSkyBlock"
+echo "http://127.0.0.1:${PANES_PORT:-3100}/panesrepo/images/skins/" > "$DIR/skyblock/plugins/PanesSkyBlock/skin-url.txt"
+NODE=$(command -v node || echo /usr/bin/node)
+"$NODE" - "$DIR/proxy/plugins/EaglercraftXServer" <<'JS' || echo "WARNING: couldn't add 127.0.0.1 to EaglerXServer's valid_skin_download_urls; NPCs will show default skins until you add it."
+const fs = require('fs'), path = require('path');
+const walk = d => fs.existsSync(d) ? fs.readdirSync(d).flatMap(f => { const p = path.join(d, f); return fs.statSync(p).isDirectory() ? walk(p) : [p]; }) : [];
+let found = false;
+for (const f of walk(process.argv[2])) {
+  let t = fs.readFileSync(f, 'utf8');
+  const k = t.indexOf('valid_skin_download_urls');
+  if (k < 0) continue;
+  found = true;
+  const rest = t.slice(k), m = rest.match(/^valid_skin_download_urls["']?[ \t]*[:=][ \t]*/);
+  if (!m) continue;
+  const after = k + m[0].length;
+  if (t[after] === '[') {                       // inline list: [ "textures.minecraft.net" ]
+    const end = t.indexOf(']', after);
+    const list = t.slice(after, end);
+    if (list.includes('127.0.0.1')) continue;
+    const q = (list.match(/["']/) || ['"'])[0];
+    t = t.slice(0, end).replace(/\s*$/, '') + (list.trim() === '[' ? '' : ', ') + q + '127.0.0.1' + q + t.slice(end);
+  } else {                                      // YAML block list on the following lines
+    const lines = t.slice(after).split('\n');
+    let i = lines[0].trim() === '' ? 1 : 0, last = -1, indent = '  ', has = false;
+    for (; i < lines.length; i++) {
+      const mm = lines[i].match(/^(\s*)-\s*(.*)$/);
+      if (!mm) { if (lines[i].trim() === '' || lines[i].trim().startsWith('#')) continue; break; }
+      indent = mm[1]; last = i; if (mm[2].includes('127.0.0.1')) has = true;
+    }
+    if (has) continue;
+    if (last < 0) continue;
+    lines.splice(last + 1, 0, indent + '- 127.0.0.1');
+    t = t.slice(0, after) + lines.join('\n');
+  }
+  fs.writeFileSync(f, t);
+  console.log('NPC skins: allowed 127.0.0.1 in ' + f);
+}
+if (!found) console.log('NPC skins: EaglerXServer has no valid_skin_download_urls setting yet; run this again after the proxy has started once.');
+JS
+
 # --- memory check ---
 to_mb() { echo "$1" | awk '/G$/ {print int($0)*1024; next} {print int($0)}'; }
 MC_RAM=$(ram_of paper); MC_RAM=${MC_RAM:-2G}

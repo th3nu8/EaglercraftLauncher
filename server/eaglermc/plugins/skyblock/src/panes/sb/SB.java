@@ -53,21 +53,23 @@ public class SB extends JavaPlugin implements Listener {
         Dungeons.init();
         Bazaar.load();
         Auction.load();
-        for (Listener l : new Listener[]{this, new Gui.L(), new Combat(), new Abilities(), new Islands(), new World2(), new Npcs(), new Crafting(), new Smithing(), new Fishing(), new Dungeons()})
+        for (Listener l : new Listener[]{this, new Gui.L(), new Combat(), new Abilities(), new Islands(), new World2(), new Npcs(), new Crafting(), new Smithing(), new Fishing(), new Dungeons(), new PlayerNpcs()})
             getServer().getPluginManager().registerEvents(l, this);
         Bukkit.getScheduler().runTaskTimer(this, Stats::tick, 10, 10);
         Bukkit.getScheduler().runTaskTimer(this, Mobs::tick, 20, 20);
         Bukkit.getScheduler().runTaskTimer(this, Pets::tick, 2, 2);
+        Bukkit.getScheduler().runTaskTimer(this, PlayerNpcs::tick, 10, 5);
         Bukkit.getScheduler().runTaskTimer(this, this::sidebar, 20, 20);
         Bukkit.getScheduler().runTaskTimer(this, () -> { Data.saveAll(); Islands.saveAll(); Bazaar.save(); Auction.tidy(); Auction.save(); }, 6000, 6000);
         Bukkit.getScheduler().runTaskTimer(this, () -> { for (Player pl : Bukkit.getOnlinePlayers()) Menus.interest(pl); Islands.cleanup(); }, 1200, 1200);
         Bukkit.getScheduler().runTaskTimer(this, Bazaar::relax, 12000, 12000);
-        for (Player pl : Bukkit.getOnlinePlayers()) join(pl);
+        for (Player pl : Bukkit.getOnlinePlayers()) { join(pl); PlayerNpcs.inject(pl); }
     }
 
     @Override
     public void onDisable() {
-        for (Player pl : Bukkit.getOnlinePlayers()) Pets.remove(pl);
+        for (Player pl : Bukkit.getOnlinePlayers()) { Pets.remove(pl); PlayerNpcs.uninject(pl); }
+        PlayerNpcs.clear();
         for (Mobs.Mob m : new ArrayList<>(Mobs.LIVE.values())) Mobs.remove(m);
         World2.restoreAll();
         Data.saveAll();
@@ -95,7 +97,9 @@ public class SB extends JavaPlugin implements Listener {
         Stats.refresh(pl);
         st.hp = st.maxHp(); st.mana = st.maxMana();
         Stats.syncHearts(pl);
-        boards.put(pl.getUniqueId(), new Board(pl, ChatColor.YELLOW + "" + ChatColor.BOLD + "SKYBLOCK"));
+        Board board = new Board(pl, ChatColor.YELLOW + "" + ChatColor.BOLD + "SKYBLOCK");
+        board.hideNames(PlayerNpcs.names());
+        boards.put(pl.getUniqueId(), board);
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!pl.isOnline()) return;
             if (first || pl.getWorld() == Islands.world) Islands.home(pl);
@@ -148,6 +152,8 @@ public class SB extends JavaPlugin implements Listener {
         int lvl = 0; for (String s : Skills.ALL) lvl += pr.skill(s);
         e.setFormat(ChatColor.DARK_GRAY + "[" + ChatColor.AQUA + (lvl / Skills.ALL.length) + ChatColor.DARK_GRAY + "] " + ChatColor.WHITE + "%s" + ChatColor.GRAY + ": " + ChatColor.WHITE + "%s");
     }
+
+    void npcTeams() { for (Board b : boards.values()) b.hideNames(PlayerNpcs.names()); }
 
     void sidebar() {
         String date = new SimpleDateFormat("MM/dd/yy").format(new Date());

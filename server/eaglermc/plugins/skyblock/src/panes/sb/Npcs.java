@@ -31,53 +31,58 @@ public final class Npcs implements Listener {
 
     static {
         Villager.Profession F = Villager.Profession.FARMER, L = Villager.Profession.LIBRARIAN, P = Villager.Profession.PRIEST, B = Villager.Profession.BLACKSMITH, BU = Villager.Profession.BUTCHER, N = Villager.Profession.NITWIT;
-        n("guide", "Pip the Guide", "Village", 0, 12, L, "quest:guide,guide");
-        n("banker", "Banker Mara", "Village", -10, -30, L, "quest:banker,bank");
-        n("bazaar", "Bazaar Agent", "Village", 8, -30, F, "bazaar");
-        n("auction", "Auction Master", "Village", 28, -22, P, "quest:auction,auction");
-        n("blacksmith", "Blacksmith Doran", "Village", 34, -4, B, "quest:blacksmith,blacksmith");
-        n("enchanter", "Enchantress Lyra", "Village", 34, 14, P, "quest:enchanter,enchanter");
-        n("alchemist", "Alchemist Sorrel", "Village", 26, 30, P, "quest:alchemist,shop:alchemist");
-        n("weaponsmith", "Weaponsmith Hale", "Village", 8, 36, B, "shop:weapons");
-        n("armorsmith", "Armorsmith Brann", "Village", -10, 36, B, "shop:armor");
-        n("adventurer", "Adventurer Quill", "Village", -28, 22, BU, "shop:adventurer");
-        n("builder", "Builder Mae", "Village", -30, 2, F, "shop:builder");
-        n("petshop", "Petkeeper Juno", "Village", -26, -16, BU, "quest:pets,shop:pets");
-        n("fisherman", "Fisherman Otto", "Village", 38, 22, F, "quest:fisherman,shop:fish");
-        n("slayer", "Rook the Hunter", "Village", -22, -4, BU, "quest:slayer,slayer");
-        n("dungeon", "Gatekeeper Morrow", "Village", 43, 0, P, "quest:dungeon,dungeon");
-        n("fairy", "Willow the Fairy", "Village", -8, -12, N, "fairy");
-        n("cookie", "Elise the Confectioner", "Village", 8, -12, F, "shop:cookie");
-        n("librarian", "Librarian Ives", "Village", 34, 6, L, "shop:library");
-        n("farmer", "Farmer Rhett", "Farm", -1, -6, F, "quest:farmer,shop:farm");
+        n("guide", "Pip the Guide", "Village", 0, 14, L, "quest:guide,guide");
+        n("banker", "Banker Mara", "Village", -20, -45, L, "quest:banker,bank");
+        n("bazaar", "Bazaar Agent", "Village", 7, -44, F, "bazaar");
+        n("auction", "Auction Master", "Village", 20, -45, P, "quest:auction,auction");
+        n("blacksmith", "Blacksmith Doran", "Village", 39, -30, B, "quest:blacksmith,blacksmith");
+        n("enchanter", "Enchantress Lyra", "Village", 42, -17, P, "quest:enchanter,enchanter");
+        n("alchemist", "Alchemist Sorrel", "Village", 39, 18, P, "quest:alchemist,shop:alchemist");
+        n("weaponsmith", "Weaponsmith Hale", "Village", 11, 38, B, "shop:weapons");
+        n("armorsmith", "Armorsmith Brann", "Village", -11, 38, B, "shop:armor");
+        n("adventurer", "Adventurer Quill", "Village", -25, 38, BU, "shop:adventurer");
+        n("builder", "Builder Mae", "Village", -43, 12, F, "shop:builder");
+        n("petshop", "Petkeeper Juno", "Village", -43, -6, BU, "quest:pets,shop:pets");
+        n("fisherman", "Fisherman Otto", "Village", -32, 50, F, "quest:fisherman,shop:fish");
+        n("slayer", "Rook the Hunter", "Village", -16, 6, BU, "quest:slayer,slayer");
+        n("dungeon", "Gatekeeper Morrow", "Village", 60, 3, P, "quest:dungeon,dungeon");
+        n("fairy", "Willow the Fairy", "Village", -10, -14, N, "fairy");
+        n("cookie", "Elise the Confectioner", "Village", -40, -26, F, "shop:cookie");
+        n("librarian", "Librarian Ives", "Village", 45, -13, L, "shop:library");
+        n("farmer", "Farmer Rhett", "Farm", 18, 16, F, "quest:farmer,shop:farm");
         n("lumberjack", "Lumberjack Bram", "Forest", 0, 0, F, "quest:lumberjack,shop:lumber");
-        n("miner", "Miner Grimm", "Coal Mine", 0, 0, B, "quest:miner,shop:mine");
-        n("goldforger", "Gold Forger Vex", "Gold Mine", 0, 0, B, "quest:goldforger,shop:gold");
-        n("deepwalker", "Deep Walker Ada", "Deep Caverns: Lapis Quarry", 0, 0, L, "quest:deep,shop:deep");
+        n("miner", "Miner Grimm", "Coal Mine", 6, 52, B, "quest:miner,shop:mine");
+        n("goldforger", "Gold Forger Vex", "Gold Mine", -6, 10, B, "quest:goldforger,shop:gold");
+        n("deepwalker", "Deep Walker Ada", "Deep Caverns: Lapis Quarry", -10, 0, L, "quest:deep,shop:deep");
         n("gravekeeper", "Gravekeeper Ash", "Graveyard", -20, -20, P, "quest:gravekeeper,shop:grave");
-        n("arachnologist", "Arachnologist Vee", "Spider's Den", -30, 12, L, "quest:spider");
-        n("ranger", "Ranger Fen", "Howling Woods", 0, 0, BU, "quest:ranger");
-        n("firewarden", "Fire Warden Kael", "Blazing Fortress", 0, 0, B, "quest:fortress,shop:fortress");
+        n("arachnologist", "Arachnologist Vee", "Spider's Den", 40, 0, L, "quest:spider");
+        n("ranger", "Ranger Fen", "Howling Woods", 5, 0, BU, "quest:ranger");
+        n("firewarden", "Fire Warden Kael", "Blazing Fortress", -20, 15, B, "quest:fortress,shop:fortress");
         n("voidseeker", "Void Seeker Nyx", "The End", 0, -12, P, "quest:end,shop:end");
     }
 
     public static void spawnAll() {
         LIVE.clear();
+        PlayerNpcs.clear();
         for (Npc n : ALL.values()) {
             World2.Zone z = World2.ZONES.get(n.zone);
-            int x = z.x + n.dx, zz = z.z + n.dz, y = z.y - 6;
-            while (y < z.y + 30 && !(World2.w.getBlockAt(x, y, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 1, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 2, zz).getType().isSolid())) y++;
+            int x = z.x + n.dx, zz = z.z + n.dz, y = z.under ? z.y - 2 : HubGen.height(x, zz) - 4, lim = y + 40;
+            while (y < lim && !(World2.w.getBlockAt(x, y, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 1, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 2, zz).getType().isSolid())) y++;
             Location l = new Location(World2.w, x + 0.5, y + 1, zz + 0.5);
-            l.setYaw((float) Math.toDegrees(Math.atan2(-(z.x - x), z.z - zz)));
-            Villager v = (Villager) World2.w.spawnEntity(l, EntityType.VILLAGER);
-            v.setProfession(n.prof);
-            v.setAI(false); v.setInvulnerable(true); v.setSilent(true); v.setCollidable(false); v.setRemoveWhenFarAway(false);
-            v.setCustomName(ChatColor.YELLOW + n.name); v.setCustomNameVisible(true);
-            v.addScoreboardTag("sbnpc");
-            LIVE.put(v.getUniqueId(), n);
+            l.setYaw((float) Math.toDegrees(Math.atan2(-(z.x + z.wx - x), z.z + z.wz - zz)));
+            if (n.zone.equals("Village")) l.setYaw((float) Math.toDegrees(Math.atan2(x, -zz)));
+            if (!PlayerNpcs.spawn(n, l)) {
+                Villager v = (Villager) World2.w.spawnEntity(l, EntityType.VILLAGER);
+                v.setProfession(n.prof);
+                v.setAI(false); v.setInvulnerable(true); v.setSilent(true); v.setCollidable(false); v.setRemoveWhenFarAway(false);
+                v.setCustomName(ChatColor.YELLOW + n.name); v.setCustomNameVisible(true);
+                v.addScoreboardTag("sbnpc");
+                LIVE.put(v.getUniqueId(), n);
+            } else World2.OURS.add(U.holo(l.clone().add(0, 2.05, 0), "&e" + n.name).getUniqueId());
             String role = n.roles.contains("shop:") || n.roles.contains("bank") || n.roles.contains("bazaar") || n.roles.contains("auction") || n.roles.contains("blacksmith") || n.roles.contains("enchanter") || n.roles.contains("slayer") || n.roles.contains("dungeon") ? "&e&lCLICK" : "&7&lTALK";
-            World2.OURS.add(U.holo(l.clone().add(0, 2.25, 0), role).getUniqueId());
+            World2.OURS.add(U.holo(l.clone().add(0, 2.4, 0), role).getUniqueId());
         }
+        SB.p.npcTeams();
     }
 
     public static boolean isOurs(Entity e) { return LIVE.containsKey(e.getUniqueId()); }

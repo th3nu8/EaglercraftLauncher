@@ -353,9 +353,15 @@ Picking Solo, Doubles or Squads in the hub menu sends you to the Bedwars server 
   (swords, bows, wands with right-click abilities), 50+ armour sets with set bonuses, tools, 120+ accessories,
   550 minions (50 kinds, tiers I-XI), 190+ pets, enchanted books, potions, reforge stones; `/sbadmin items` lists them
 - private islands (`/is`, `/is invite`, `/visit`) with minions that keep working while you're offline (fuel, upgrades)
-- a hub of floating zones: the Village (shops, Bank, Bazaar, Auction House, Blacksmith, Enchantress, Alchemist,
-  Pet Shop, fishing pond), the Farm, Forest, Coal and Gold Mines, five Deep Caverns layers, Graveyard, Spider's
-  Den, Howling Woods, Blazing Fortress and The End; resources grow back, fairy souls are hidden around them
+- one big connected hub island (world `sb_hub`, built in the background on the first start): the Village in the
+  middle (Bank, Bazaar, Auction House, Blacksmith, Enchantress, Library, Alchemist, weapon and armour smiths, Pet Shop,
+  Builder, fishing pond, warp hall) with roads out to the Farm, Forest, the Coal Mine quarry, the mountain with the
+  Gold Mine and five Deep Caverns layers inside it (ladder shaft), the Graveyard and its crypt, Spider's Den, Howling
+  Woods and the volcano's Blazing Fortress; The End floats off the south coast. Resources grow back, fairy souls are
+  hidden around the island
+- NPCs are player models with their own skins (`images/skins`, drawn by `plugins/skyblock/skins.py`), served by the
+  Panes server at `/panesrepo/images/skins/`; the network script adds `127.0.0.1` to EaglerXServer's
+  `valid_skin_download_urls` so clients get them. If that ever fails, the NPCs fall back to villagers
 - skills (Farming, Mining, Combat, Foraging, Fishing, Enchanting, Alchemy, Taming), 65 collections whose tiers unlock
   1,600+ recipes (crafted in any crafting table or the Recipe Book), 76 NPC quests plus 3 daily quests
 - custom stats (Health, Defense, Strength, Crit, Intelligence/mana, Ferocity, Magic Find...), custom mobs with levels,

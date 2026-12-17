@@ -24,6 +24,13 @@ public final class Board {
         p.setScoreboard(sb);
     }
 
+    /** Hide the name tags of the fake-player NPCs (their names show as holograms instead). */
+    public void hideNames(java.util.Collection<String> names) {
+        Team t = sb.getTeam("npcs");
+        if (t == null) { t = sb.registerNewTeam("npcs"); t.setOption(Team.Option.NAME_TAG_VISIBILITY, Team.OptionStatus.NEVER); }
+        for (String n : names) if (!t.hasEntry(n)) t.addEntry(n);
+    }
+
     private static String key(int i) { return ChatColor.values()[i].toString() + ChatColor.RESET; }
 
     public void lines(List<String> lines) {

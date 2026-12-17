@@ -233,7 +233,8 @@ public final class Mobs {
         for (int tries = 0; tries < 8; tries++) {
             double a = U.R.nextDouble() * Math.PI * 2, d = Math.sqrt(U.R.nextDouble()) * r;
             int x = (int) Math.floor(c.getX() + Math.cos(a) * d), z = (int) Math.floor(c.getZ() + Math.sin(a) * d);
-            for (int y = (int) c.getY() + (Dungeons.isDungeonWorld(w) ? 3 : 30); y >= c.getY() - (Dungeons.isDungeonWorld(w) ? 3 : 10); y--) {
+            int up = Dungeons.isDungeonWorld(w) ? 3 : World2.scanUp(c), down = up == 3 ? 3 : 10;
+            for (int y = (int) c.getY() + up; y >= c.getY() - down; y--) {
                 Material b = w.getBlockAt(x, y, z).getType(), a1 = w.getBlockAt(x, y + 1, z).getType(), a2 = w.getBlockAt(x, y + 2, z).getType();
                 if (b == Material.LEAVES || b == Material.LEAVES_2 || b == Material.LOG || b == Material.LOG_2 || b == Material.BEDROCK) continue;
                 if (b.isSolid() && !a1.isSolid() && !a2.isSolid() && a1 != Material.WATER && a1 != Material.STATIONARY_WATER && a1 != Material.LAVA && a1 != Material.STATIONARY_LAVA)
