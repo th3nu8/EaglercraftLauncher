@@ -66,11 +66,15 @@ public final class Npcs implements Listener {
         PlayerNpcs.clear();
         for (Npc n : ALL.values()) {
             World2.Zone z = World2.ZONES.get(n.zone);
-            int x = z.x + n.dx, zz = z.z + n.dz, y = z.under ? z.y - 2 : HubGen.height(x, zz) - 4, lim = y + 40;
-            while (y < lim && !(World2.w.getBlockAt(x, y, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 1, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 2, zz).getType().isSolid())) y++;
-            Location l = new Location(World2.w, x + 0.5, y + 1, zz + 0.5);
-            l.setYaw((float) Math.toDegrees(Math.atan2(-(z.x + z.wx - x), z.z + z.wz - zz)));
-            if (n.zone.equals("Village")) l.setYaw((float) Math.toDegrees(Math.atan2(x, -zz)));
+            double[] a = HubMap.ANCHORS.get("npc:" + n.id);
+            Location l;
+            if (a != null) l = new Location(World2.w, a[0], a[1], a[2], (float) a[3], 0);
+            else {
+                int x = z.x + n.dx, zz = z.z + n.dz, y = z.under ? z.y - 2 : HubMap.height(x, zz) - 4, lim = y + 40;
+                while (y < lim && !(World2.w.getBlockAt(x, y, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 1, zz).getType().isSolid() && !World2.w.getBlockAt(x, y + 2, zz).getType().isSolid())) y++;
+                l = new Location(World2.w, x + 0.5, y + 1, zz + 0.5);
+                l.setYaw((float) Math.toDegrees(Math.atan2(-(z.x + z.wx - x), z.z + z.wz - zz)));
+            }
             if (!PlayerNpcs.spawn(n, l)) {
                 Villager v = (Villager) World2.w.spawnEntity(l, EntityType.VILLAGER);
                 v.setProfession(n.prof);

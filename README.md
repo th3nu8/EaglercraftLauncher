@@ -353,12 +353,16 @@ Picking Solo, Doubles or Squads in the hub menu sends you to the Bedwars server 
   (swords, bows, wands with right-click abilities), 50+ armour sets with set bonuses, tools, 120+ accessories,
   550 minions (50 kinds, tiers I-XI), 190+ pets, enchanted books, potions, reforge stones; `/sbadmin items` lists them
 - private islands (`/is`, `/is invite`, `/visit`) with minions that keep working while you're offline (fuel, upgrades)
-- one big connected hub island (world `sb_hub`, built in the background on the first start): the Village in the
-  middle (Bank, Bazaar, Auction House, Blacksmith, Enchantress, Library, Alchemist, weapon and armour smiths, Pet Shop,
-  Builder, fishing pond, warp hall) with roads out to the Farm, Forest, the Coal Mine quarry, the mountain with the
-  Gold Mine and five Deep Caverns layers inside it (ladder shaft), the Graveyard and its crypt, Spider's Den, Howling
-  Woods and the volcano's Blazing Fortress; The End floats off the south coast. Resources grow back, fairy souls are
-  hidden around the island
+- one big hand-designed hub island (world `sb_isle`): the Village in the middle (fountain plaza, clock tower, Bank,
+  Auction House, Bazaar street, warp hall, forge, Library, Alchemist, weapon and armour smiths, tavern, Builder, Pet
+  Shop, bakery, timber-frame homes with gardens), winding roads and bridges over a river that falls from the mountain
+  lake to the sea, the Farm (fields, canal, red barn, silo, windmill, orchard, animal pens), the Forest's lumber camp,
+  the Coal Mine (an open-pit quarry stepping up the mountain) with the Gold Mine and five Deep Caverns layers inside,
+  the Graveyard (chapel, mausoleum over the crypt), the rocky Spider's Den with the queen's lair inside the hill,
+  Howling Woods (ranger tower, wolves' den), the volcano with lava flows and the Blazing Fortress, a lighthouse on the
+  south coast, and The End floating high above the sea. Resources grow back, fairy souls are hidden around the island
+- the island is code (`HubMap` terrain, `HubDesign`/`HubKit` buildings and trees) that the world generator writes into
+  each chunk as it is created, so a fresh world is ready right away
 - NPCs are player models with their own skins (`images/skins`, drawn by `plugins/skyblock/skins.py`), served by the
   Panes server at `/panesrepo/images/skins/`; the network script adds `127.0.0.1` to EaglerXServer's
   `valid_skin_download_urls` so clients get them. If that ever fails, the NPCs fall back to villagers
@@ -373,7 +377,7 @@ Picking Solo, Doubles or Squads in the hub menu sends you to the Bedwars server 
   Wither Keys, secrets, a lever puzzle and the blood room, floor bosses, scores and reward chests
 
 The SkyBlock Menu (Nether Star, slot 9) has everything. Data is JSON under `skyblock/plugins/PanesSkyBlock/`.
-The SkyBlock hub is built on its first start; delete `hub-built-v1` there (and the world) to rebuild it.
+To rebuild the SkyBlock hub island, stop the server and delete the `sb_isle` world folder.
 
 ### Eaglercraft 1.12 touch controls
 
