@@ -1,0 +1,42 @@
+name: PanesSkyBlock
+main: panes.sb.SB
+version: 1.0
+author: Panes
+description: Hypixel-style SkyBlock for the Panes network - islands, skills, collections, minions, Bazaar, Auction House, slayers, pets, dungeons
+softdepend: [PanesNet]
+commands:
+  sbmenu:
+    description: Open the SkyBlock Menu
+    aliases: [sb, menu]
+  is:
+    description: Your island - /is, /is visit <player>, /is invite <player>, /is accept, /is kick <player>, /is sethome
+    aliases: [island, home]
+  warp:
+    description: Travel to a zone
+    aliases: [travel]
+  visit:
+    description: Visit someone's island
+  party:
+    description: Dungeon parties - /party invite|accept|leave|list
+    aliases: [p]
+  pets:
+    description: Your pets
+  craft:
+    description: Open a crafting table
+    aliases: [workbench, wb]
+  recipes:
+    description: The recipe book
+    aliases: [recipebook]
+  skills:
+    description: Your skills
+  collections:
+    description: Your collections
+    aliases: [coll]
+  quests:
+    description: Your quest log
+    aliases: [quest]
+  dungeon:
+    description: The Catacombs - /dungeon, /dungeon leave
+    aliases: [dungeons]
+  sbadmin:
+    description: SkyBlock admin tools

@@ -326,6 +326,49 @@ browser's saves; for the server, the Panes server reads Paper's `world/stats/<uu
 and unlocks the matching Eaglercraft achievements. Paper writes those files when
 it autosaves (every 5 minutes) and when a player leaves. Set `MC_PAPER_DIR` if Paper isn't in `/opt/eaglermc/paper`.
 
+#### Hub, Bedwars and SkyBlock
+
+The setup script then runs `server/eaglermc-network.sh` (safe to run on its own too), which turns the server into a
+small network behind the same BungeeCord proxy. Players land in a **hub** (a floating island with an NPC for each game
+and a compass game menu), and `/hub` brings them back from anywhere; `/play bedwars|skyblock|survival` also works.
+
+| Server | Port / RCON | Java | Plugins | Memory |
+|---|---|---|---|---|
+| hub | 25568 / 25578 | 8 | PanesNet (role hub) | `HUB_RAM=512M` |
+| bedwars | 25569 / 25579 | 11 | PanesNet (role bedwars), BedWars1058 | `BW_RAM=1G` |
+| skyblock | 25570 / 25580 | 8 | PanesNet, PanesSkyBlock | `SB_RAM=1536M` |
+| main (Survival) | 25566 / 25575 | 8 | as before, plus PanesNet for `/hub` | `MC_RAM` |
+
+Console: `sudo mc -s hub|bedwars|skyblock <command>` (plain `sudo mc` is still Survival). Each server gets its own
+systemd service (`eaglermc-hub`, `eaglermc-bedwars`, `eaglermc-skyblock`) and copies of the Via plugins, so 1.8
+clients can play everywhere. Plugins are built on the server against Paper's own classes (`server/eaglermc/plugins`).
+
+**Bedwars** is [BedWars1058](https://github.com/andrei1058/BedWars1058) (GPL-3.0, from PaperMC's Hangar), set up with no
+in-game work: on its first start PanesNet builds the lobby and four maps (Skyreach Solo, Frostfall Solo, Skyreach Doubles,
+Emberkeep Squads), writes their arena files and sets BedWars1058 to multi-arena mode with the hub as its lobby server.
+Picking Solo, Doubles or Squads in the hub menu sends you to the Bedwars server and straight into a game of that mode.
+
+**SkyBlock** (`server/eaglermc/plugins/skyblock`, PanesSkyBlock) is a Hypixel-style SkyBlock:
+- about 2,300 items with their own stats, rarities and lore: every resource with enchanted forms, 500+ weapons
+  (swords, bows, wands with right-click abilities), 50+ armour sets with set bonuses, tools, 120+ accessories,
+  550 minions (50 kinds, tiers I-XI), 190+ pets, enchanted books, potions, reforge stones; `/sbadmin items` lists them
+- private islands (`/is`, `/is invite`, `/visit`) with minions that keep working while you're offline (fuel, upgrades)
+- a hub of floating zones: the Village (shops, Bank, Bazaar, Auction House, Blacksmith, Enchantress, Alchemist,
+  Pet Shop, fishing pond), the Farm, Forest, Coal and Gold Mines, five Deep Caverns layers, Graveyard, Spider's
+  Den, Howling Woods, Blazing Fortress and The End; resources grow back, fairy souls are hidden around them
+- skills (Farming, Mining, Combat, Foraging, Fishing, Enchanting, Alchemy, Taming), 65 collections whose tiers unlock
+  1,600+ recipes (crafted in any crafting table or the Recipe Book), 76 NPC quests plus 3 daily quests
+- custom stats (Health, Defense, Strength, Crit, Intelligence/mana, Ferocity, Magic Find...), custom mobs with levels,
+  world bosses (Brood Queen, Alpha Wolf, Magma Warden, Grave Lord, and the Void Dragon summoned with 8 Summoning Eyes)
+- Bazaar (instant buy/sell, buy orders and sell offers) and Auction House (Buy It Now and bidding)
+- slayer quests (Revenant, Tarantula, Sven, Voidgloom; tiers I-IV), enchanting table and anvil, reforging,
+  hot potato books, recombobulators
+- the Catacombs: dungeon floors I-VII for parties of up to 5 (`/party invite`), five classes, generated rooms with
+  Wither Keys, secrets, a lever puzzle and the blood room, floor bosses, scores and reward chests
+
+The SkyBlock Menu (Nether Star, slot 9) has everything. Data is JSON under `skyblock/plugins/PanesSkyBlock/`.
+The SkyBlock hub is built on its first start; delete `hub-built-v1` there (and the world) to rebuild it.
+
 ### Eaglercraft 1.12 touch controls
 
 The 1.12 port (`versions/eaglercraft1-12.html`) only understands keyboard and mouse, so on touch screens Panes adds

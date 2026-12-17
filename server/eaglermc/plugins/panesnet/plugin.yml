@@ -1,0 +1,12 @@
+name: PanesNet
+main: panes.net.PanesNet
+version: 1.0
+author: Panes
+description: Panes network glue - hub, game menu, /hub, Bedwars maps and settings
+loadbefore: [BedWars1058]
+commands:
+  hub:
+    description: Go back to the hub
+    aliases: [lobby, l]
+  play:
+    description: Play a game - /play bedwars [solo|doubles|squads], /play skyblock, /play survival

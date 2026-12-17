@@ -20,6 +20,7 @@
 #
 # Run from the repo, as root:   sudo sh server/eaglermc-setup.sh
 # Re-run it any time to update BungeeCord and EaglerXServer; the world and your settings are kept.
+# Then it sets up the rest of the network (server/eaglermc-network.sh): a hub with a game menu, Bedwars and SkyBlock.
 # Options (environment): MC_VERSION=1.12.2 (or 1.8.8), MC_RAM=2G (Paper memory; an earlier run's value is kept), MC_CLAIM_BLOCKS=2304 (9 chunks), PANES_PORT=3100 (Panes server)   ACCEPT_EULA=1 (skip the EULA question)
 set -e
 DIR=/opt/eaglermc
@@ -339,6 +340,8 @@ if [ -f "$GPC" ] && [ "$(cat "$DIR/claim-blocks.applied" 2>/dev/null)" != "$CLAI
     echo "Couldn't find InitialBlocks in $GPC, so claim blocks are unchanged."
   fi
 fi
+# --- the rest of the network: hub (game menu), Bedwars and SkyBlock (NO_NETWORK=1 to skip) ---
+if [ "$NO_NETWORK" != 1 ] && [ "$MC_VERSION" = 1.12.2 ]; then sh "$REPO/server/eaglermc-network.sh"; fi
 echo
 echo "Done: Paper $MC_VERSION. Eaglercraft 1.12 and 1.8.8 players join from Mist (Panes Minecraft is in their Multiplayer list) as their Panes name, or from any Eaglercraft client with their Panes password."
 journalctl -u eaglermc-proxy --since "-2min" -o cat | grep -i "panesauth" | tail -3
