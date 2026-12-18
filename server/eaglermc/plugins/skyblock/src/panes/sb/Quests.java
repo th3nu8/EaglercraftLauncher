@@ -78,7 +78,7 @@ public final class Quests {
         q("g4", "guide", "Shopkeeping", "SELL:*:1", "coins:200", "g3", "Every merchant buys what you don't need. Open a shop and click an item in your inventory to sell it.");
         q("g5", "guide", "The Bank", "DEPOSIT:*:500", "coins:500", "g4", "Coins in your purse are lost when you die out in the world. Coins in the bank are safe and earn interest.", "Deposit 500 coins with Banker Mara.");
         q("g6", "guide", "Fairy Hunter", "SOULS:*:5", "coins:1000;item:SPEED_TALISMAN:1", "g5", "Fairy Souls are hidden all over the hub. Look for sparkles!", "Find five of them. Willow the Fairy trades them for permanent stats.");
-        q("g7", "guide", "Into the Graveyard", "KILL:zombie:10", "coins:500;xp:COMBAT:100", "g6", "Time to fight. Warp to the Graveyard from the pads at the north-west of the Village.");
+        q("g7", "guide", "Into the Graveyard", "KILL:zombie:10", "coins:500;xp:COMBAT:100", "g6", "Time to fight. Warp to the Graveyard from the warp hall at the north end of the Village.");
         q("g8", "guide", "A Trader's Life", "BAZAAR:*:1", "coins:1000", "g7", "The Bazaar Agent buys and sells resources at market prices. Try it!");
         q("g9", "guide", "Going Once...", "AUCTION:*:1", "coins:1500", "g8", "The Auction Master sells unique gear. Put something up for auction.");
         q("g10", "guide", "Into the Catacombs", "DUNGEON:1:1", "coins:5000;item:CRYPTKEEPER_SWORD:1", "g9", "You're ready for the Catacombs. Talk to Gatekeeper Morrow by the dark arch and clear Floor 1.");
@@ -86,17 +86,17 @@ public final class Quests {
         q("f1", "farmer", "Wheat Harvest", "COLLECT:WHEAT:64", "coins:200;item:SEEDS:32", null, "Howdy! The fields grow back by themselves. Bring in some wheat for me.");
         q("f2", "farmer", "Carrots and Taters", "COLLECT:CARROT_ITEM:128", "coins:300;xp:FARMING:150", "f1", "Now carrots. The middle field.");
         q("f3", "farmer", "Potato Season", "COLLECT:POTATO_ITEM:128", "coins:300;xp:FARMING:150", "f2", "And potatoes, the far field.");
-        q("f4", "farmer", "Gourd Glory", "COLLECT:PUMPKIN:64", "coins:500;item:BASIC_PUMPKIN_HOE:1", "f3", "Pumpkins over by the patch, east side.");
-        q("f5", "farmer", "Sweet Tooth", "COLLECT:SUGAR_CANE:256", "coins:800;xp:FARMING:400", "f4", "Sugar cane grows along the stream.");
+        q("f4", "farmer", "Gourd Glory", "COLLECT:PUMPKIN:64", "coins:500;item:BASIC_PUMPKIN_HOE:1", "f3", "Pumpkins grow in the patch just south of the wheat field.");
+        q("f5", "farmer", "Sweet Tooth", "COLLECT:SUGAR_CANE:256", "coins:800;xp:FARMING:400", "f4", "Sugar cane grows along the canal.");
         q("f6", "farmer", "Melon Madness", "COLLECT:MELON:512", "coins:1200;item:HARVESTER_HELMET:1", "f5", "Melons! As many as you can carry.");
         q("f7", "farmer", "Green Thumb", "SKILL:FARMING:10", "coins:5000;item:FARMER_RING:1", "f6", "Become a real farmer. Reach Farming 10.");
         q("f8", "farmer", "Barnyard", "KILL:family:animal:30", "coins:1000;xp:FARMING:500", "f7", "The animals in the pen are getting out of hand.");
         // lumberjack
         q("l1", "lumberjack", "Timber!", "COLLECT:LOG:64", "coins:200", null, "Trees grow back here. Chop some oak.");
-        q("l2", "lumberjack", "Spruce Up", "COLLECT:LOG:1:64", "coins:250;xp:FORAGING:200", "l1", "Spruce next. Every kind of tree has its own part of the forest.");
+        q("l2", "lumberjack", "Spruce Up", "COLLECT:LOG:1:64", "coins:250;xp:FORAGING:200", "l1", "Spruce next. Every kind of tree has its own part of the forest: spruce to the north.");
         q("l3", "lumberjack", "Birch Please", "COLLECT:LOG:2:128", "coins:300;xp:FORAGING:250", "l2", "Birch now.");
-        q("l4", "lumberjack", "Jungle Fever", "COLLECT:LOG:3:128", "coins:400;item:WOODCUTTERS_AXE:1", "l3", "Jungle logs, please.");
-        q("l5", "lumberjack", "Savanna Shift", "COLLECT:LOG_2:256", "coins:600;xp:FORAGING:600", "l4", "Acacia!");
+        q("l4", "lumberjack", "Jungle Fever", "COLLECT:LOG:3:128", "coins:400;item:WOODCUTTERS_AXE:1", "l3", "Jungle logs, please. The jungle trees are in the south of the forest.");
+        q("l5", "lumberjack", "Savanna Shift", "COLLECT:LOG_2:256", "coins:600;xp:FORAGING:600", "l4", "Acacia! The west side of the forest.");
         q("l6", "lumberjack", "Dark Forest", "COLLECT:LOG_2:1:256", "coins:800;item:SPRUCEWARDEN_CHESTPLATE:1", "l5", "Dark oak. There's a lot in the Howling Woods too.");
         q("l7", "lumberjack", "Master Logger", "SKILL:FORAGING:12", "coins:6000;item:TIMBERFALL_AXE:1", "l6", "Reach Foraging 12 and I'll give you my best axe. It fells a whole tree.");
         // miner
@@ -122,7 +122,7 @@ public final class Quests {
         // spider's den
         q("sp1", "spider", "Eight Legs", "KILL:family:arthropod:30", "coins:400;xp:COMBAT:300", null, "Spiders, spiders everywhere. I study them. Mostly from a distance.");
         q("sp2", "spider", "Silk Road", "COLLECT:STRING:256", "coins:600;item:SPIDER_RING:1", "sp1", "String for my research.");
-        q("sp3", "spider", "Brood Queen", "KILL:brood_queen:1", "coins:8000;xp:COMBAT:3000", "sp2", "The Brood Queen sits on top of the hill. Bring her down.");
+        q("sp3", "spider", "Brood Queen", "KILL:brood_queen:1", "coins:8000;xp:COMBAT:3000", "sp2", "The Brood Queen lurks in her lair inside the hill. Find a tunnel in and bring her down.");
         // howling woods
         q("w1", "ranger", "Wolf Pack", "KILL:howling_wolf:20", "coins:800;xp:COMBAT:600", null, "The wolves here howl all night. Help me thin the pack.");
         q("w2", "ranger", "Spirits", "KILL:pack_spirit:15", "coins:1500", "w1", "Pack spirits now.");
@@ -138,7 +138,7 @@ public final class Quests {
         q("e2", "end", "Acolytes", "KILL:void_acolyte:25", "coins:10000", "e1", "Void Acolytes sometimes carry Summoning Eyes.");
         q("e3", "end", "Dragon Slayer", "KILL:void_dragon:1", "coins:100000;item:DRAGONSCALE_HELMET:1", "e2", "Eight Summoning Eyes on the altar call the Void Dragon.");
         // fishing, alchemy, enchanting, pets, bank, smithing, auction, slayer, dungeon
-        q("fi1", "fisherman", "Gone Fishing", "FISH:*:20", "coins:300;item:SPONGE_ROD:1", null, "Cast a line in any water: the pond, the Farm lake or your island.");
+        q("fi1", "fisherman", "Gone Fishing", "FISH:*:20", "coins:300;item:SPONGE_ROD:1", null, "Cast a line in any water: the river, the Farm lake or your island.");
         q("fi2", "fisherman", "Sea Monsters", "KILL:sea_walker:5", "coins:1500;xp:FISHING:1000", "fi1", "Sometimes you hook something bigger than a fish.");
         q("fi3", "fisherman", "Master Angler", "SKILL:FISHING:15", "coins:12000;item:ROD_OF_CHAMPIONS:1", "fi2", "Reach Fishing 15.");
         q("al1", "alchemist", "First Brew", "CRAFT:STRENGTH_POTION_1:1", "coins:400;xp:ALCHEMY:300", null, "Brewing is done in the recipe book: bottles and ingredients. Make a Strength Potion.");

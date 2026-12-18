@@ -469,6 +469,17 @@ final class HubDesign extends HubKit {
         for (int x = 232; x <= 280; x += 7) for (int z = 86; z <= 110; z += 7) if (dist(x, z, 300, 80) > 28) oak(x + r.nextInt(3), z + r.nextInt(3), 0.4, 800 + x + z);
         for (int i = 0; i < 6; i++) { int x = 260 + r.nextInt(30), z = -8 + r.nextInt(14); int y = top(x, z); set(x, y + 1, z, p(170, 0)); set(x + 1, y + 1, z, p(170, 0)); set(x, y + 2, z, p(170, 0)); }
         scarecrow(230, -50); scarecrow(208, -50);
+        // mushroom patch in the shade at the farm's south-east corner
+        int mx = 266, mz = 62, myy = avg(mx - 6, mz - 6, mx + 6, mz + 6);
+        for (int dx = -7; dx <= 7; dx++) for (int dz = -7; dz <= 7; dz++) {
+            double d = Math.hypot(dx, dz) + (noise((mx + dx) / 3.0, (mz + dz) / 3.0, 79) - 0.5) * 2;
+            if (d > 7) continue;
+            int x = mx + dx, z = mz + dz;
+            level(x, z, x, z, myy, hash(x, z, 80) < 0.55 ? p(110, 0) : PODZOL, DIRT);
+            if (d < 6.2 && (dx + dz) % 2 == 0) set(x, myy + 1, z, hash(x, z, 81) < 0.5 ? p(40, 0) : p(39, 0));
+        }
+        for (int[] t : new int[][]{{mx - 8, mz - 6}, {mx + 7, mz + 5}, {mx + 6, mz - 8}}) darkOak(t[0], t[1], 0.6, 790 + t[0]);
+        reserve(mx, mz, 9);
         arrival("Farm", 196, 14, 240, 20);
     }
 
@@ -1097,12 +1108,19 @@ final class HubDesign extends HubKit {
             }
             if (!roomFor(x, z, reg == VILLAGE ? 4 : 2) || inReserve(x, z)) continue;
             switch (reg) {
-                case FOREST:
-                    if (kind < 0.42) oak(x, z, 0.6 + hash(x, z, 906) * 1.2, seed++);
-                    else if (kind < 0.72) birch(x, z, hash(x, z, 906), seed++);
-                    else if (kind < 0.86) darkOak(x, z, hash(x, z, 906), seed++);
+                case FOREST: {
+                    // each kind of tree has its own part of the forest: acacia west, jungle south, spruce north
+                    double s2 = hash(x, z, 906);
+                    double wob = (noise(x / 20.0, z / 20.0, 907) - 0.5) * 30;
+                    if (x < FOX - 40 + wob) { if (kind < 0.7) acacia(x, z, s2, seed++); else if (kind < 0.85) oak(x, z, 0.5, seed++); else bush(x, z, ACACIA, 0.6, seed++); }
+                    else if (z > FOZ + 40 + wob) { if (kind < 0.75) jungle(x, z, s2, seed++); else bush(x, z, JUNGLE, 0.8, seed++); }
+                    else if (z < FOZ - 40 + wob) { if (kind < 0.7) spruce(x, z, 0.5 + s2 * 0.6, seed++); else birch(x, z, s2, seed++); }
+                    else if (kind < 0.42) oak(x, z, 0.6 + s2 * 1.2, seed++);
+                    else if (kind < 0.72) birch(x, z, s2, seed++);
+                    else if (kind < 0.86) darkOak(x, z, s2, seed++);
                     else bush(x, z, OAK, 0.6, seed++);
                     break;
+                }
                 case WOODS:
                     if (kind < 0.85) spruce(x, z, 0.5 + hash(x, z, 906) * (grove > 0.55 ? 1.2 : 0.7), seed++);
                     else boulder(x, z, 1.2 + kind, STONE_WALL, true, seed++);

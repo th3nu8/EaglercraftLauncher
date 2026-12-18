@@ -153,8 +153,10 @@ final class Bosses {
         int eyes = 0;
         World2.Zone z = World2.ZONES.get("The End");
         List<Block> frames = new ArrayList<>();
-        for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) {
-            Block f = World2.w.getBlockAt(z.x + dx, z.y + 1, z.z + dz);
+        // the frames ring the altar; find them around the clicked one (the island's height varies)
+        int fy = b.getY();
+        for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) for (int dy = -2; dy <= 2; dy++) {
+            Block f = World2.w.getBlockAt(z.x + dx, fy + dy, z.z + dz);
             if (f.getType() == Material.ENDER_PORTAL_FRAME) { frames.add(f); if ((f.getData() & 4) != 0) eyes++; }
         }
         for (Player o : Mobs.near(b.getLocation(), 80)) o.sendMessage(ChatColor.LIGHT_PURPLE + "☬ " + p.getName() + " placed a Summoning Eye! (" + eyes + "/8)");

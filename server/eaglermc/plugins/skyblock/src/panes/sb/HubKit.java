@@ -188,6 +188,44 @@ class HubKit {
         blob(x + 1, y0 + th + 1.2, z + 1, 3.6 + s, 2.0, 3.6 + s, lf, seed + 9);
     }
 
+    /** Savanna tree: a trunk that bends off to one side and a flat, wide canopy. */
+    void acacia(int x, int z, double s, int seed) {
+        if (!canGrow(x, z)) return;
+        Random r = new Random(seed * 211L + x * 3 + z * 5);
+        int y0 = H(x, z) + 1, th = 4 + r.nextInt(3) + (int) s;
+        double a = r.nextDouble() * Math.PI * 2;
+        int bend = 2 + r.nextInt(3);
+        logLine(x + 0.5, y0, z + 0.5, x + 0.5, y0 + th - bend, z + 0.5, ACACIA);
+        double tx = x + 0.5 + Math.cos(a) * bend, tz = z + 0.5 + Math.sin(a) * bend;
+        logLine(x + 0.5, y0 + th - bend, z + 0.5, tx, y0 + th, tz, ACACIA);
+        int lf = leaves(ACACIA);
+        blob(tx, y0 + th + 1, tz, 3.4 + s * 0.6, 0.9, 3.4 + s * 0.6, lf, seed);
+        if (r.nextBoolean()) {
+            double b = a + Math.PI * (0.6 + r.nextDouble() * 0.8);
+            double bx = x + 0.5 + Math.cos(b) * 2.5, bz = z + 0.5 + Math.sin(b) * 2.5;
+            logLine(x + 0.5, y0 + th - bend - 1, z + 0.5, bx, y0 + th - 1, bz, ACACIA);
+            blob(bx, y0 + th, bz, 2.4, 0.8, 2.4, lf, seed + 1);
+        }
+    }
+
+    /** Jungle tree: tall broadleaf with vines hanging off its canopy. */
+    void jungle(int x, int z, double s, int seed) {
+        if (!canGrow(x, z)) return;
+        broadleaf(x, z, s + 0.9, seed, JUNGLE);
+        Random r = new Random(seed * 17L + x);
+        int h = H(x, z);
+        for (int i = 0; i < 10; i++) {
+            int vx = x + r.nextInt(9) - 4, vz = z + r.nextInt(9) - 4;
+            for (int y = h + 16; y > h + 3; y--) {
+                int b = get(vx, y, vz) >> 4;
+                if (b == LEAVES && free(vx, y - 1, vz)) {
+                    for (int k = 1; k <= 2 + r.nextInt(4) && free(vx, y - k, vz); k++) set(vx, y - k, vz, leaves(JUNGLE));
+                    break;
+                }
+            }
+        }
+    }
+
     void dead(int x, int z, int wood, int seed) {
         if (!canGrow(x, z)) return;
         Random r = new Random(seed * 53L + x * 7 + z);
