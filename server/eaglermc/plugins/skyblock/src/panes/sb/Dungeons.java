@@ -34,7 +34,10 @@ public final class Dungeons implements Listener {
     static final int[] FLOOR_REQ = {0, 2, 5, 9, 14, 19, 24};
     static final String[] THEME = {"Cryptkeeper", "Scarlet", "Clockwork", "Thornwarden", "Hollow", "Colossus", "Withered"};
     static final String[] BOSS_NAME = {"The Gravekeeper", "Scarlet Duchess", "The Tinkerer", "Thornwarden", "Lord Hollow", "The Colossus", "The Withered King"};
-    static final EntityType[] BOSS_TYPE = {EntityType.ZOMBIE, EntityType.WITCH, EntityType.IRON_GOLEM, EntityType.VINDICATOR, EntityType.WITHER_SKELETON, EntityType.IRON_GOLEM, EntityType.WITHER};
+    static final EntityType[] BOSS_TYPE = {EntityType.ZOMBIE, EntityType.WITCH, EntityType.IRON_GOLEM, EntityType.VINDICATOR, EntityType.SKELETON, EntityType.IRON_GOLEM, EntityType.WITHER_SKELETON};
+    /** Gear tier a party is expected to have on each floor (see Mobs.DPS / Mobs.EHP). */
+    static final double[] FLOOR_TIER = {3, 4, 5, 6, 7, 8, 9.5};
+    static final double[] FLOOR_XP = {300, 600, 1100, 2000, 3500, 6000, 12000};
     static final int R = 31;   // room size
 
     // ---------------------------------------------------------------- parties
@@ -67,6 +70,7 @@ public final class Dungeons implements Listener {
                 UUID from = INVITES.remove(p.getUniqueId());
                 Party target = from == null ? null : PARTY.get(from);
                 if (target == null) { U.no(p, "You don't have a party invite."); return; }
+                if (target.members.size() >= 5) { U.no(p, "That party is full."); return; }
                 if (pt != null) leave(p);
                 target.members.add(p.getUniqueId());
                 PARTY.put(p.getUniqueId(), target);
@@ -98,11 +102,12 @@ public final class Dungeons implements Listener {
 
     static final class Room {
         int gx, gz; String type = "MOB"; boolean entered, cleared, key; final Set<UUID> mobs = new HashSet<>();
+        UUID elite;                                    // the glowing mob carrying this room's key
         final List<Location> levers = new ArrayList<>(); int pulled; long puzzleStart;
     }
     static final class Run {
         String id; int floor, slot, n; final List<UUID> players = new ArrayList<>();
-        int ox, oz, keys, deaths, secrets, secretsTotal, wave; boolean bloodKey, bloodOpen, bloodDone, bossUp, over;
+        int ox, oz, keys, openedDoors, deaths, secrets, secretsTotal, wave; boolean bloodKey, bloodOpen, bloodDone, bossUp, over;
         Room[][] grid; final Set<String> doors = new HashSet<>(), witherDoors = new HashSet<>(); String bloodDoor;
         long start = System.currentTimeMillis();
         final Set<Location> chests = new HashSet<>();
@@ -154,6 +159,7 @@ public final class Dungeons implements Listener {
     }
 
     static void start(Player leader, int floor) {
+        if (inDungeon(leader)) { U.no(leader, "You're already in a dungeon. Use /dungeon leave first."); return; }
         Party pt = party(leader);
         List<Player> ps = new ArrayList<>();
         if (pt != null) {
@@ -180,8 +186,15 @@ public final class Dungeons implements Listener {
 
     @SuppressWarnings("deprecation")
     static void build(Run r) {
-        int n = r.n;
         Random rnd = new Random();
+        layout(r, rnd);
+        int n = r.n;
+        blocks(r, rnd);
+    }
+
+    /** The room graph: maze, blood room, locked doors, special rooms and key rooms. No blocks (testable on its own). */
+    static void layout(Run r, Random rnd) {
+        int n = r.n;
         r.grid = new Room[n][n];
         for (int x = 0; x < n; x++) for (int z = 0; z < n; z++) { r.grid[x][z] = new Room(); r.grid[x][z].gx = x; r.grid[x][z].gz = z; }
         // maze of connections (random DFS) plus a few extra loops
@@ -223,19 +236,55 @@ public final class Dungeons implements Listener {
         List<String> path = new ArrayList<>();
         String cur = far[0] + "," + far[1];
         while (parent.containsKey(cur)) { String par = parent.get(cur); String[] a = cur.split(","), b = par.split(","); path.add(edge(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(b[0]), Integer.parseInt(b[1]))); cur = par; }
-        r.bloodDoor = path.isEmpty() ? null : path.get(0);
-        int wd = Math.min(path.size() - 1, 1 + r.floor / 2);
-        for (int i = 1; i <= wd; i++) r.witherDoors.add(path.get(path.size() - i));
+        r.bloodDoor = path.get(0);
+        // the Blood Door is the only way into the blood room (extra loops could have opened a side way in)
+        final int bx0 = far[0], bz0 = far[1];
+        r.doors.removeIf(e -> !e.equals(r.bloodDoor) && (e.startsWith(bx0 + "," + bz0 + ">") || e.endsWith(">" + bx0 + "," + bz0)));
+        // wither doors: spread along the way to the blood room, never the entrance's own door (there'd be nowhere to find its key)
+        List<String> route = new ArrayList<>(path);
+        Collections.reverse(route);                       // from the entrance; the last one is the Blood Door
+        List<Integer> spots = new ArrayList<>();
+        for (int i = 1; i < route.size() - 1; i++) spots.add(i);
+        Collections.shuffle(spots, rnd);
+        int wd = Math.min(spots.size(), 1 + r.floor / 2);
+        List<Integer> pick = new ArrayList<>(spots.subList(0, wd));
+        Collections.sort(pick);
+        List<String> wither = new ArrayList<>();
+        for (int i : pick) wither.add(route.get(i));      // in the order they're met from the entrance
         List<Room> others = new ArrayList<>();
         for (Room[] row : r.grid) for (Room rm : row) if (rm.type.equals("MOB")) others.add(rm);
         Collections.shuffle(others, rnd);
-        if (others.size() > 3) { others.get(0).type = "PUZZLE"; others.get(1).type = "FAIRY"; others.get(2).type = "TRAP"; }
-        // wither keys sit in mob rooms reachable before the doors they open (rooms closer to the entrance)
-        List<Room> keyRooms = new ArrayList<>();
-        for (Room rm : others) if (rm.type.equals("MOB") || rm.type.equals("TRAP")) keyRooms.add(rm);
-        keyRooms.sort(Comparator.comparingInt(rm -> dist[rm.gx][rm.gz]));
-        for (int i = 0; i < wd + 1 && i < keyRooms.size(); i++) keyRooms.get(i).key = true;   // one extra key is the blood key
-        // build blocks
+        if (others.size() > 6) { others.get(0).type = "PUZZLE"; others.get(1).type = "FAIRY"; others.get(2).type = "TRAP"; }
+        // Keys. With the locked doors shut the rooms fall into areas; each wither door joins an area nearer the entrance to one
+        // farther away, and its key goes in a mob room of the nearer area. Then whatever order the doors are opened in, every
+        // door you can reach has its key in an area you've already opened, so a run can't lock itself. The Blood Key goes in
+        // the area in front of the Blood Door. A wither door with the same area on both sides (a loop goes around it) is left open.
+        List<String> kept = new ArrayList<>(wither);
+        while (true) {
+            for (Room[] row : r.grid) for (Room rm : row) rm.key = false;
+            Set<String> shut = new HashSet<>(kept); shut.add(r.bloodDoor);
+            int[][] area = areas(r, shut);
+            int[] depth = areaDepths(r, area, kept);
+            String bad = null;
+            for (String e : kept) {
+                int[][] ends = ends(e);
+                int a0 = area[ends[0][0]][ends[0][1]], a1 = area[ends[1][0]][ends[1][1]];
+                if (a0 == a1) { bad = e; break; }
+                int near = depth[a0] <= depth[a1] ? a0 : a1;
+                if (!placeKey(r, area, near, rnd)) { bad = e; break; }
+            }
+            if (bad != null) { kept.remove(bad); continue; }
+            int[][] be = ends(r.bloodDoor);
+            int front = r.grid[be[0][0]][be[0][1]].type.equals("BLOOD") ? area[be[1][0]][be[1][1]] : area[be[0][0]][be[0][1]];
+            if (!placeKey(r, area, front, rnd)) placeKey(r, area, -1, rnd);   // -1: any area
+            break;
+        }
+        r.witherDoors.addAll(kept);
+    }
+
+    @SuppressWarnings("deprecation")
+    static void blocks(Run r, Random rnd) {
+        int n = r.n;
         int y = 60;
         for (int gx = 0; gx < n; gx++) for (int gz = 0; gz < n; gz++) {
             Room rm = r.grid[gx][gz];
@@ -249,7 +298,7 @@ public final class Dungeons implements Listener {
                 if (!edgeB && dx % 6 == 3 && dz % 6 == 3) World2.set(w, x0 + dx, y + 9, z0 + dz, Material.GLOWSTONE, 0);
             }
             // decoration
-            for (int k = 0; k < 6; k++) {
+            for (int k = 0; k < 6 && !rm.type.equals("PUZZLE"); k++) {
                 int dx = 4 + rnd.nextInt(R - 8), dz = 4 + rnd.nextInt(R - 8);
                 if (Math.abs(dx - R / 2) < 4 && Math.abs(dz - R / 2) < 4) continue;
                 if (rnd.nextBoolean()) for (int h = 1; h <= 8; h++) World2.set(w, x0 + dx, y + h, z0 + dz, Material.SMOOTH_BRICK, 3);
@@ -258,8 +307,11 @@ public final class Dungeons implements Listener {
             if (rm.type.equals("TRAP")) for (int k = 0; k < 5; k++) { int dx = 5 + rnd.nextInt(R - 10), dz = 5 + rnd.nextInt(R - 10); for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) World2.set(w, x0 + dx + a, y, z0 + dz + b, Material.STATIONARY_LAVA, 0); }
             if (rm.type.equals("FAIRY")) { World2.set(w, x0 + R / 2, y + 1, z0 + R / 2, Material.RED_ROSE, 0); for (int a = -2; a <= 2; a++) for (int b = -2; b <= 2; b++) World2.set(w, x0 + R / 2 + a, y, z0 + R / 2 + b, Material.GRASS, 0); }
             if (rm.type.equals("PUZZLE")) {
+                List<int[]> spots = new ArrayList<>();
+                for (int a = 4; a <= R - 5; a += 5) for (int b = 4; b <= R - 5; b += 5) if (Math.abs(a - R / 2) > 3 || Math.abs(b - R / 2) > 3) spots.add(new int[]{a, b});
+                Collections.shuffle(spots, rnd);
                 for (int k = 0; k < 5; k++) {
-                    int dx = 3 + rnd.nextInt(R - 6), dz = 3 + rnd.nextInt(R - 6);
+                    int dx = spots.get(k)[0], dz = spots.get(k)[1];
                     World2.set(w, x0 + dx, y + 1, z0 + dz, Material.SMOOTH_BRICK, 0);
                     Block lv = w.getBlockAt(x0 + dx, y + 2, z0 + dz);
                     lv.setType(Material.LEVER, false); lv.setData((byte) 5, false);
@@ -269,6 +321,7 @@ public final class Dungeons implements Listener {
             // secret chests in some rooms
             if ((rm.type.equals("MOB") || rm.type.equals("TRAP")) && rnd.nextInt(3) > 0) {
                 int dx = 2 + rnd.nextInt(R - 4), dz = rnd.nextBoolean() ? 1 : R - 2;
+                if (Math.abs(dx - R / 2) <= 3) dx = dx < R / 2 ? R / 2 - 5 : R / 2 + 5;   // not in a doorway
                 Block c = w.getBlockAt(x0 + dx, y + 1, z0 + dz);
                 c.setType(Material.CHEST, false);
                 r.chests.add(c.getLocation());
@@ -296,6 +349,87 @@ public final class Dungeons implements Listener {
         r.arena = new Location(w, ax0 + 22.5, y + 1, az0 + 8.5);
     }
 
+    static int[][] ends(String e) {
+        String[] ab = e.split(">"), a = ab[0].split(","), b = ab[1].split(",");
+        return new int[][]{{Integer.parseInt(a[0]), Integer.parseInt(a[1])}, {Integer.parseInt(b[0]), Integer.parseInt(b[1])}};
+    }
+
+    /** Area number of every room when the given doors are shut (the entrance's area is 0). */
+    static int[][] areas(Run r, Set<String> shut) {
+        int[][] a = new int[r.n][r.n];
+        for (int[] row : a) Arrays.fill(row, -1);
+        int next = 0;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int sx = 0; sx < r.n; sx++) for (int sz = 0; sz < r.n; sz++) {
+            if (a[sx][sz] >= 0) continue;
+            int id = next++;
+            Deque<int[]> q = new ArrayDeque<>(); q.add(new int[]{sx, sz}); a[sx][sz] = id;
+            while (!q.isEmpty()) {
+                int[] c = q.poll();
+                for (int[] d : dirs) {
+                    int x = c[0] + d[0], z = c[1] + d[1];
+                    if (x < 0 || z < 0 || x >= r.n || z >= r.n || a[x][z] >= 0) continue;
+                    String e = edge(c[0], c[1], x, z);
+                    if (!r.doors.contains(e) || shut.contains(e)) continue;
+                    a[x][z] = id; q.add(new int[]{x, z});
+                }
+            }
+        }
+        return a;
+    }
+
+    /** How many wither doors away from the entrance's area each area is. */
+    static int[] areaDepths(Run r, int[][] area, List<String> wither) {
+        int max = 0;
+        for (int[] row : area) for (int v : row) max = Math.max(max, v);
+        int[] depth = new int[max + 1];
+        Arrays.fill(depth, Integer.MAX_VALUE);
+        depth[area[0][0]] = 0;
+        for (boolean changed = true; changed; ) {
+            changed = false;
+            for (String e : wither) {
+                int[][] en = ends(e);
+                int a = area[en[0][0]][en[0][1]], b = area[en[1][0]][en[1][1]];
+                if (depth[a] != Integer.MAX_VALUE && depth[a] + 1 < depth[b]) { depth[b] = depth[a] + 1; changed = true; }
+                if (depth[b] != Integer.MAX_VALUE && depth[b] + 1 < depth[a]) { depth[a] = depth[b] + 1; changed = true; }
+            }
+        }
+        return depth;
+    }
+
+    /** Put a key in a random mob room of area {@code id} (any area if -1); a puzzle or fairy room is turned into a mob room if needed. */
+    static boolean placeKey(Run r, int[][] area, int id, Random rnd) {
+        List<Room> can = new ArrayList<>(), special = new ArrayList<>();
+        for (Room[] row : r.grid) for (Room rm : row) {
+            if (rm.key || (id >= 0 && area[rm.gx][rm.gz] != id)) continue;
+            if (rm.type.equals("MOB") || rm.type.equals("TRAP")) can.add(rm);
+            else if (rm.type.equals("PUZZLE") || rm.type.equals("FAIRY")) special.add(rm);
+        }
+        if (can.isEmpty() && !special.isEmpty()) { Room rm = special.get(0); rm.type = "MOB"; can.add(rm); }
+        if (can.isEmpty()) return false;
+        can.get(rnd.nextInt(can.size())).key = true;
+        return true;
+    }
+
+    static List<Room> reach(Run r, Set<String> closed) {
+        List<Room> out = new ArrayList<>();
+        boolean[][] seen = new boolean[r.n][r.n];
+        Deque<int[]> q = new ArrayDeque<>(); q.add(new int[]{0, 0}); seen[0][0] = true;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        while (!q.isEmpty()) {
+            int[] c = q.poll();
+            out.add(r.grid[c[0]][c[1]]);
+            for (int[] d : dirs) {
+                int x = c[0] + d[0], z = c[1] + d[1];
+                if (x < 0 || z < 0 || x >= r.n || z >= r.n || seen[x][z]) continue;
+                String e = edge(c[0], c[1], x, z);
+                if (!r.doors.contains(e) || closed.contains(e)) continue;
+                seen[x][z] = true; q.add(new int[]{x, z});
+            }
+        }
+        return out;
+    }
+
     static Room roomAt(Run r, Location l) {
         int gx = (int) Math.floor((l.getX() - r.ox) / R), gz = (int) Math.floor((l.getZ() - r.oz) / R);
         if (gx < 0 || gz < 0 || gx >= r.n || gz >= r.n || l.getY() < 55) return null;
@@ -306,7 +440,8 @@ public final class Dungeons implements Listener {
 
     static Mobs.Def mobDef(Run r, boolean strong) {
         int f = r.floor;
-        double hp = 300 * Math.pow(2.2, f - 1) * (strong ? 3 : 1) * (1 + 0.25 * (r.players.size() - 1)), dmg = 80 * Math.pow(1.8, f - 1) * (strong ? 1.5 : 1);
+        double t = FLOOR_TIER[f - 1];
+        double hp = Mobs.nice(2.0 * Mobs.dpsAt(t) * (strong ? 4 : 1) * (1 + 0.6 * (r.players.size() - 1))), dmg = Mobs.nice(Mobs.ehpAt(t) / 9 * (strong ? 1.4 : 1));
         String[] names = {"Crypt Lurker", "Skeleton Soldier", "Withered Archer", "Zombie Knight", "Skeleton Master", "Lonely Spider", "Undead Grunt"};
         EntityType[] types = {EntityType.ZOMBIE, EntityType.SKELETON, EntityType.STRAY, EntityType.ZOMBIE, EntityType.WITHER_SKELETON, EntityType.SPIDER, EntityType.HUSK};
         int i = U.R.nextInt(types.length);
@@ -341,33 +476,35 @@ public final class Dungeons implements Listener {
             Mobs.Mob m = Mobs.spawn(mobDef(r, true), l == null ? c : l, 1, 1);
             m.dungeon = r.id; rm.mobs.add(m.e.getUniqueId());
             m.e.setGlowing(true);
-            final boolean blood = r.keys >= r.witherDoors.size() || countKeyRooms(r) == 1;
-            m.onDeath = () -> giveKey(r);
+            rm.elite = m.e.getUniqueId();
         }
+        if (rm.mobs.isEmpty()) roomDone(r, rm);
     }
 
-    static int countKeyRooms(Run r) { int n = 0; for (Room[] row : r.grid) for (Room rm : row) if (rm.key && !rm.cleared) n++; return n; }
+    /** A mob room's mobs are all gone (killed, or lost some other way): it's cleared, and its key drops. */
+    static void roomDone(Run r, Room rm) {
+        if (rm.elite != null) { rm.elite = null; giveKey(r); }
+        if (!rm.cleared && !rm.type.equals("BLOOD")) { rm.cleared = true; msg(r, ChatColor.GREEN + "Room cleared!"); }
+    }
 
-    static int keysFound;
     static void giveKey(Run r) {
-        int opened = 0;
-        for (String e : r.witherDoors) if (e.startsWith("open:")) opened++;
-        if (r.keys + countOpened(r) < r.witherDoors.size()) { r.keys++; msg(r, ChatColor.DARK_GRAY + "" + ChatColor.BOLD + "WITHER KEY " + ChatColor.GRAY + "picked up! Right click a coal door to open it."); }
+        if (r.keys + r.openedDoors < r.witherDoors.size()) { r.keys++; msg(r, ChatColor.DARK_GRAY + "" + ChatColor.BOLD + "WITHER KEY " + ChatColor.GRAY + "picked up! Right click a coal door to open it."); }
         else { r.bloodKey = true; msg(r, ChatColor.RED + "" + ChatColor.BOLD + "BLOOD KEY " + ChatColor.GRAY + "picked up! Right click the red door."); }
         sound(r, Sound.ENTITY_PLAYER_LEVELUP);
     }
-    static int countOpened(Run r) { int n = 0; for (String e : opened) if (e.startsWith(r.id)) n++; return n; }
-    static final Set<String> opened = new HashSet<>();
 
     static void msg(Run r, String s) { for (UUID u : r.players) { Player p = Bukkit.getPlayer(u); if (p != null) p.sendMessage(s); } }
     static void sound(Run r, Sound s) { for (UUID u : r.players) { Player p = Bukkit.getPlayer(u); if (p != null) p.playSound(p.getLocation(), s, 1, 1); } }
 
-    public static void onKill(Player p, Mobs.Mob m) {
+    /** Called for every dungeon mob that dies, however it died. */
+    public static void onKill(Mobs.Mob m) {
         if (m.dungeon == null) return;
         Run r = RUNS.get(m.dungeon);
-        if (r == null) return;
+        if (r == null || r.over) return;
+        UUID id = m.e.getUniqueId();
         for (Room[] row : r.grid) for (Room rm : row) {
-            if (rm.mobs.remove(m.e.getUniqueId()) && rm.mobs.isEmpty() && !rm.cleared && !rm.type.equals("BLOOD")) { rm.cleared = true; msg(r, ChatColor.GREEN + "Room cleared!"); }
+            if (id.equals(rm.elite)) { rm.elite = null; giveKey(r); }
+            if (rm.mobs.remove(id) && rm.mobs.isEmpty()) roomDone(r, rm);
         }
         if (m == r.boss) finish(r, true);
     }
@@ -375,14 +512,22 @@ public final class Dungeons implements Listener {
     static void tick() {
         for (Run r : new ArrayList<>(RUNS.values())) {
             r.players.removeIf(u -> Bukkit.getPlayer(u) == null);
-            if (r.players.isEmpty() || r.over) { cleanup(r); continue; }
+            if (r.players.isEmpty()) { cleanup(r); continue; }
+            if (r.over) continue;   // finished: the players get a moment and their reward chests, then cleanup() sends them back
             if (System.currentTimeMillis() - r.start > 30 * 60_000L) { msg(r, ChatColor.RED + "You ran out of time!"); finish(r, false); continue; }
             for (UUID u : r.players) {
                 Player p = Bukkit.getPlayer(u);
+                if (p.getGameMode() == GameMode.SPECTATOR) continue;   // ghosts don't open rooms
                 Room rm = roomAt(r, p.getLocation());
                 if (rm != null && !rm.entered) spawnRoom(r, rm);
-                if (Data.get(p).dClass.equals("HEALER") && p.getGameMode() != GameMode.SPECTATOR)
+                if (Data.get(p).dClass.equals("HEALER"))
                     for (Player o : Mobs.near(p.getLocation(), 8)) Stats.heal(o, Stats.of(o).maxHp() * 0.01);
+            }
+            // mobs that vanished without dying (fell out, despawned) still count, so a room or key can't get stuck
+            for (Room[] row : r.grid) for (Room rm : row) {
+                if (!rm.entered || rm.type.equals("BLOOD")) continue;
+                if (rm.elite != null && !Mobs.LIVE.containsKey(rm.elite)) { rm.elite = null; giveKey(r); }
+                if (rm.mobs.removeIf(x -> !Mobs.LIVE.containsKey(x)) && rm.mobs.isEmpty()) roomDone(r, rm);
             }
             for (Room[] row : r.grid) for (Room rm : row)
                 if (rm.type.equals("PUZZLE") && rm.puzzleStart > 0 && !rm.cleared && System.currentTimeMillis() - rm.puzzleStart > 20000) {
@@ -401,7 +546,7 @@ public final class Dungeons implements Listener {
         b.mobs.removeIf(u -> !Mobs.LIVE.containsKey(u));
         if (!b.mobs.isEmpty()) return;
         if (r.wave >= 3) {
-            r.bloodDone = true;
+            r.bloodDone = true; b.cleared = true;
             Location c = roomCenter(r, b.gx, b.gz);
             c.getBlock().getRelative(BlockFace.DOWN).setType(Material.GOLD_BLOCK);
             c.getBlock().setType(Material.GOLD_PLATE);
@@ -422,13 +567,16 @@ public final class Dungeons implements Listener {
         r.bossUp = true;
         for (UUID u : r.players) { Player p = Bukkit.getPlayer(u); if (p != null) { p.teleport(r.arena); p.setGameMode(GameMode.SURVIVAL); } }
         int f = r.floor;
-        double hp = 20000 * Math.pow(2.6, f - 1) * (1 + 0.4 * (r.players.size() - 1)), dmg = 300 * Math.pow(1.9, f - 1);
-        Mobs.Def d = new Mobs.Def("dboss_" + f, BOSS_NAME[f - 1], BOSS_TYPE[f - 1], 50 + 40 * f, hp, dmg, 500 * f, 0, 20 + 10 * f);
+        double t = FLOOR_TIER[f - 1], def = 20 + 10 * f;
+        // about 75 seconds for a party on the floor's gear (each extra player adds 70% Health); a hit takes about a fifth of your health
+        double hp = Mobs.nice(75 * Mobs.dpsAt(t) * (1 + 0.7 * (r.players.size() - 1)) / (1 + def / 100)), dmg = Mobs.nice(Mobs.ehpAt(t) / 4.5);
+        Mobs.Def d = new Mobs.Def("dboss_" + f, BOSS_NAME[f - 1], BOSS_TYPE[f - 1], 50 + 40 * f, hp, dmg, 500 * f, 0, def);
         d.family = "undead"; d.boss = true;
         String minion = "summon_d";
         d.abilities = f <= 2 ? new String[]{"slam:5:1", "leap", "heal:3"} : f <= 4 ? new String[]{"slam:6:1.2", "leap", "lightning:2", "heal:3"} : new String[]{"slam:7:1.4", "lightning:3", "fireball", "shield:5", "heal:2", "pull"};
         if (BOSS_TYPE[f - 1] == EntityType.ZOMBIE) { d.helmet = Material.GOLD_HELMET; d.chest = Material.GOLD_CHESTPLATE; d.hand = Material.GOLD_SWORD; }
-        if (BOSS_TYPE[f - 1] == EntityType.WITHER_SKELETON) { d.helmet = Material.DIAMOND_HELMET; d.hand = Material.DIAMOND_SWORD; }
+        if (BOSS_TYPE[f - 1] == EntityType.SKELETON) { d.helmet = Material.CHAINMAIL_HELMET; d.chest = Material.CHAINMAIL_CHESTPLATE; d.hand = Material.BOW; }
+        if (BOSS_TYPE[f - 1] == EntityType.WITHER_SKELETON) { d.helmet = Material.DIAMOND_HELMET; d.chest = Material.DIAMOND_CHESTPLATE; d.hand = Material.DIAMOND_SWORD; }
         Location at = r.arena.clone().add(0, 0, 25);
         Mobs.Mob m = Mobs.spawn(d, at, 1, 1);
         m.dungeon = r.id;
@@ -439,7 +587,9 @@ public final class Dungeons implements Listener {
         new org.bukkit.scheduler.BukkitRunnable() {
             public void run() {
                 if (!Mobs.LIVE.containsKey(m.e.getUniqueId()) || r.over) { cancel(); return; }
-                for (int i = 0; i < Math.min(4, 1 + f / 2); i++) { Location l = Mobs.ground(m.e.getLocation(), 6); Mobs.Mob a = Mobs.spawn(mobDef(r, false), l == null ? at : l, 1, 1); a.dungeon = r.id; }
+                int adds = 0;
+                for (Mobs.Mob o : Mobs.LIVE.values()) if (r.id.equals(o.dungeon) && o != m && o.e.getWorld() == w && o.e.getLocation().distanceSquared(r.arena) < 60 * 60) adds++;
+                for (int i = adds; i < 6 && i - adds < Math.min(4, 1 + f / 2); i++) { Location l = Mobs.ground(m.e.getLocation(), 6); Mobs.Mob a = Mobs.spawn(mobDef(r, false), l == null ? at : l, 1, 1); a.dungeon = r.id; }
             }
         }.runTaskTimer(SB.p, 300, 400);
     }
@@ -470,7 +620,7 @@ public final class Dungeons implements Listener {
         double speed = mins <= par ? 100 : Math.max(20, 100 - (mins - par) * 5);
         double bonus = won ? 0 : -100;
         int score = (int) Math.max(0, skill + explore + speed + bonus);
-        String rank = score >= 300 ? "S+" : score >= 270 ? "S" : score >= 230 ? "A" : score >= 160 ? "B" : score >= 100 ? "C" : "D";
+        String rank = score >= 290 ? "S+" : score >= 260 ? "S" : score >= 220 ? "A" : score >= 160 ? "B" : score >= 100 ? "C" : "D";
         for (UUID u : r.players) {
             Player p = Bukkit.getPlayer(u);
             if (p == null) continue;
@@ -481,7 +631,7 @@ public final class Dungeons implements Listener {
             p.sendMessage(ChatColor.GRAY + "  Skill " + (int) skill + " | Explore " + (int) explore + " | Speed " + (int) speed);
             p.sendMessage(ChatColor.GRAY + "  Rooms " + cleared + "/" + total + " | Secrets " + r.secrets + "/" + r.secretsTotal + " | Deaths " + r.deaths);
             if (won) {
-                double xp = new double[]{50, 80, 150, 250, 400, 600, 900}[r.floor - 1] * Math.max(0.3, score / 300.0) * 3;
+                double xp = FLOOR_XP[r.floor - 1] * Math.max(0.3, Math.min(1, score / 300.0));
                 Skills.addCata(p, xp);
                 pr.classXp.merge(pr.dClass, xp, Double::sum);
                 pr.floorsDone.merge(String.valueOf(r.floor), 1, Integer::sum);
@@ -508,6 +658,7 @@ public final class Dungeons implements Listener {
             opened[1] = true; roll(p, floor, score, 2.5); g.set(15, U.icon(Material.ENDER_CHEST, "&7Opened"));
         });
         g.close(22);
+        g.onClose = pl -> { if (!opened[0]) { opened[0] = true; roll(p, floor, score, 1); } };   // the free chest is never lost
         g.fill();
         g.open(p);
     }
@@ -616,7 +767,10 @@ public final class Dungeons implements Listener {
         if (b.getType() == Material.LEVER) {
             Room rm = roomAt(r, b.getLocation());
             if (rm == null || !rm.type.equals("PUZZLE") || rm.cleared) return;
-            if ((b.getData() & 8) != 0) { e.setCancelled(true); return; }
+            e.setCancelled(true);
+            if ((b.getData() & 8) != 0) return;   // already pulled
+            b.setData((byte) (b.getData() | 8), true);
+            p.playSound(b.getLocation(), Sound.BLOCK_LEVER_CLICK, 1, 0.6f);
             if (rm.puzzleStart == 0) rm.puzzleStart = System.currentTimeMillis();
             rm.pulled++;
             if (rm.pulled >= rm.levers.size()) {
@@ -630,7 +784,7 @@ public final class Dungeons implements Listener {
         if (b.getType() == Material.COAL_BLOCK || b.getType() == Material.STAINED_CLAY) {
             boolean blood = b.getType() == Material.STAINED_CLAY;
             if (blood ? !r.bloodKey : r.keys <= 0) { U.no(p, blood ? "You need the Blood Key." : "You need a Wither Key. Elite mobs (glowing) drop them."); return; }
-            if (blood) { r.bloodKey = false; r.bloodOpen = true; } else { r.keys--; opened.add(r.id + ":" + UUID.randomUUID()); }
+            if (blood) { r.bloodKey = false; r.bloodOpen = true; } else { r.keys--; r.openedDoors++; }
             Material m = b.getType();
             List<Block> q = new ArrayList<>(); q.add(b);
             Set<Block> seen = new HashSet<>(q);
@@ -643,6 +797,11 @@ public final class Dungeons implements Listener {
             sound(r, Sound.ENTITY_WITHER_BREAK_BLOCK);
         }
     }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBreak(org.bukkit.event.block.BlockBreakEvent e) { if (e.getBlock().getWorld() == w && !(e.getPlayer().isOp() && e.getPlayer().getGameMode() == GameMode.CREATIVE)) e.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true)
+    public void onPlace(org.bukkit.event.block.BlockPlaceEvent e) { if (e.getBlock().getWorld() == w && !(e.getPlayer().isOp() && e.getPlayer().getGameMode() == GameMode.CREATIVE)) e.setCancelled(true); }
 
     @EventHandler public void onQuit(PlayerQuitEvent e) { if (inDungeon(e.getPlayer())) leaveRun(e.getPlayer()); leave(e.getPlayer()); }
 

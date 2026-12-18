@@ -21,7 +21,7 @@ public final class Slayers {
     static final String[] BOSS = {"revenant_", "tarantula_", "sven_", "voidgloom_"};
     static final String[] ZONE = {"Graveyard", "Spider's Den", "Howling Woods", "The End"};
     static final int[] NEED = {150, 1440, 2400, 4800};
-    static final int[] XP = {5, 25, 100, 500};
+    static final int[] XP = {5, 25, 200, 1500};
     static final long[][] COST = {{2000, 7500, 20000, 50000}, {2000, 7500, 20000, 50000}, {2000, 7500, 20000, 50000}, {10000, 25000, 60000, 150000}};
 
     static int idx(String type) { for (int i = 0; i < TYPES.length; i++) if (TYPES[i].equals(type)) return i; return -1; }
@@ -139,7 +139,8 @@ public final class Slayers {
 final class Bosses {
     private Bosses() {}
     static boolean dragonUp;
-    static final List<java.util.UUID> placers = new ArrayList<>();
+    static final List<java.util.UUID> placers = new ArrayList<>();   // one entry per eye placed
+    static int eyesPlaced(java.util.UUID u) { int n = 0; for (java.util.UUID x : placers) if (x.equals(u)) n++; return n; }
 
     @SuppressWarnings("deprecation")
     static void altar(Player p, Block b) {
@@ -169,9 +170,7 @@ final class Bosses {
             if (m.e instanceof EnderDragon) ((EnderDragon) m.e).setPhase(EnderDragon.Phase.CIRCLING);
             m.onDeath = () -> {
                 dragonUp = false;
-                for (Block f : frames) f.setData((byte) (f.getData() & 3));
-                for (java.util.UUID u : placers) { Player pl = Bukkit.getPlayer(u); if (pl != null) pl.sendMessage(ChatColor.LIGHT_PURPLE + "Your Summoning Eyes improve your loot."); }
-                placers.clear();
+                for (Block f : frames) f.setData((byte) (f.getData() & 3));   // the eye placers' loot bonus is applied in Combat.kill, which clears the list
             };
             Bukkit.getScheduler().runTaskLater(SB.p, () -> {
                 if (Mobs.LIVE.containsKey(m.e.getUniqueId())) { Mobs.remove(m); dragonUp = false; for (Block f : frames) f.setData((byte) (f.getData() & 3)); placers.clear();

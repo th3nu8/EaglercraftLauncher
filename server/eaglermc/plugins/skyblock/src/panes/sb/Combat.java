@@ -160,9 +160,16 @@ public final class Combat implements Listener {
 
     /** Rewards for killing a mob, then it dies. */
     static void kill(Player killer, Mobs.Mob m) {
+        // killed by fire, poison or thorns: the player who did the most damage gets the kill
+        if (killer == null) {
+            double best = 0;
+            for (Map.Entry<UUID, Double> e : m.dmg.entrySet()) { Player o = Bukkit.getPlayer(e.getKey()); if (o != null && e.getValue() > best) { best = e.getValue(); killer = o; } }
+            if (killer == null && m.owner != null) killer = Bukkit.getPlayer(m.owner);
+        }
         Mobs.remove(m);
         m.e.setHealth(0);
         if (m.onDeath != null) m.onDeath.run();
+        if (m.dungeon != null) Dungeons.onKill(m);   // rooms and the floor boss count every death, whoever gets the loot
         if (m.d.boss && m.owner == null) {
             // world bosses reward everyone who helped, best damage first
             java.util.List<Map.Entry<UUID, Double>> l = new java.util.ArrayList<>(m.dmg.entrySet());
@@ -173,8 +180,12 @@ public final class Combat implements Listener {
                 if (p == null) continue;
                 place++;
                 p.sendMessage(ChatColor.GOLD + "" + ChatColor.BOLD + m.d.name.toUpperCase() + " DOWN! " + ChatColor.YELLOW + "Your damage: " + U.nInt(e.getValue()) + " (#" + place + ")");
-                reward(p, m, place == 1 ? 1.5 : place <= 3 ? 1.2 : e.getValue() / m.max > 0.05 ? 1 : 0.5);
+                double luck = place == 1 ? 1.5 : place <= 3 ? 1.2 : e.getValue() / m.max > 0.05 ? 1 : 0.5;
+                int eyes = Bosses.eyesPlaced(p.getUniqueId());
+                if (eyes > 0) { luck *= 1 + 0.1 * eyes; p.sendMessage(ChatColor.LIGHT_PURPLE + "Your " + eyes + " Summoning Eye" + (eyes > 1 ? "s" : "") + " improved your loot (+" + (10 * eyes) + "%)."); }
+                reward(p, m, luck);
             }
+            if (m.d.id.equals("void_dragon")) Bosses.placers.clear();
             return;
         }
         if (killer != null) reward(killer, m, 1);
@@ -211,7 +222,6 @@ public final class Combat implements Listener {
         }
         Quests.event(p, "KILL", m.d.id, 1);
         Slayers.onKill(p, m);
-        Dungeons.onKill(p, m);
         if (m.owner != null) Slayers.bossKilled(p, m);
     }
 
@@ -363,6 +373,8 @@ public final class Combat implements Listener {
 
     @EventHandler
     public void onChunk(ChunkUnloadEvent e) {
+        // a Catacombs run keeps its rooms loaded, so mobs in rooms the party has walked away from aren't lost
+        if (Dungeons.isDungeonWorld(e.getWorld()) && !Dungeons.RUNS.isEmpty()) { e.setCancelled(true); return; }
         for (Entity en : e.getChunk().getEntities()) {
             Mobs.Mob m = Mobs.get(en);
             if (m != null && !m.d.boss) Mobs.remove(m);

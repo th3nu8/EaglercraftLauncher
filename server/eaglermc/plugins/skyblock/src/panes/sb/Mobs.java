@@ -34,7 +34,7 @@ public final class Mobs {
 
     public static final class Def {
         public final String id, name; public final EntityType type; public final int level;
-        public final double hp, dmg, def, xp, coins;
+        public double hp, dmg; public final double def, xp, coins;   // hp and dmg are set by tune() from the power curve
         public final List<Drop> drops = new ArrayList<>();
         public String family;          // undead, arthropod, ender, cube, animal
         public String slayer;          // ZOMBIE / SPIDER / WOLF / ENDER: kills count towards that slayer quest
@@ -132,12 +132,12 @@ public final class Mobs {
                 .drop("MAGMA_CREAM", 1, 16, 32).drop("MAGMA_HEART", 0.25, 1, 1).drop("EMBER_CORE", 1, 2, 5).drop("PET_MAGMA_CUBE_LEGENDARY", 0.01, 1, 1).drop("STONE_FABLED", 0.03, 1, 1);
         DEFS.get("magma_warden").size = 6;
         // the end
-        def("enderman", "Enderman", EntityType.ENDERMAN, 42, 4500, 500, 40, 15).fam("ender").sl("ENDER").drop("ENDER_PEARL", 1, 1, 3).drop("VOID_SHARD", 0.08, 1, 1).drop("SUMMONING_EYE", 0.002, 1, 1);
-        def("void_acolyte", "Void Acolyte", EntityType.ENDERMAN, 55, 13000, 1250, 60, 25).fam("ender").sl("ENDER").drop("ENDER_PEARL", 1, 2, 4).drop("VOID_SHARD", 0.2, 1, 2).drop("SUMMONING_EYE", 0.004, 1, 1).drop("NULL_SPHERE", 0.02, 1, 1);
+        def("enderman", "Enderman", EntityType.ENDERMAN, 42, 4500, 500, 40, 15).fam("ender").sl("ENDER").drop("ENDER_PEARL", 1, 1, 3).drop("VOID_SHARD", 0.08, 1, 1).drop("SUMMONING_EYE", 0.01, 1, 1);
+        def("void_acolyte", "Void Acolyte", EntityType.ENDERMAN, 55, 13000, 1250, 60, 25).fam("ender").sl("ENDER").drop("ENDER_PEARL", 1, 2, 4).drop("VOID_SHARD", 0.2, 1, 2).drop("SUMMONING_EYE", 0.02, 1, 1).drop("NULL_SPHERE", 0.02, 1, 1);
         def("endermite", "Endermite", EntityType.ENDERMITE, 37, 2000, 400, 30, 10).fam("ender").drop("ENDER_STONE", 1, 1, 4);
         def("obsidian_defender", "Obsidian Defender", EntityType.WITHER_SKELETON, 55, 10000, 1000, 50, 20, 30).fam("undead").gear(null, null, Material.STONE_SWORD).drop("OBSIDIAN", 1, 2, 6);
         def("void_dragon", "Void Dragon", EntityType.ENDER_DRAGON, 100, 600000, 1500, 5000, 0, 50).fam("ender").boss("fireball", "lightning:4", "slam:8:2", "summon:void_acolyte:2")
-                .drop("DRAGON_SCALE", 1, 3, 8).drop("DRAGON_CLAW", 0.05, 1, 1).drop("DRAGON_HORN", 0.02, 1, 1).drop("DRACONIC_ESSENCE", 0.15, 1, 2).drop("PET_DRAGON_EPIC", 0.01, 1, 1).drop("PET_DRAGON_LEGENDARY", 0.003, 1, 1);
+                .drop("DRAGON_SCALE", 1, 6, 12).drop("DRAGON_CLAW", 0.25, 1, 1).drop("DRAGON_HORN", 0.15, 1, 1).drop("DRACONIC_ESSENCE", 0.3, 1, 2).drop("PET_DRAGON_EPIC", 0.02, 1, 1).drop("PET_DRAGON_LEGENDARY", 0.005, 1, 1);
         // sea creatures (from fishing)
         def("squid", "Squid", EntityType.SQUID, 1, 120, 0, 10, 3).drop("INK_SACK", 1, 1, 3).skill = "FISHING";
         def("sea_walker", "Sea Walker", Z, 4, 1500, 100, 40, 10).fam("undead").drop("ROTTEN_FLESH", 1, 2, 4).drop("RAW_FISH", 1, 1, 3).skill = "FISHING";
@@ -170,6 +170,59 @@ public final class Mobs {
             if (d.id.startsWith("revenant")) d.slayer = null;
             d.drops.removeIf(x -> x.chance <= 0);
         }
+        balance();
+    }
+
+    // ---------------------------------------------------------------- balance
+
+    /**
+     * How strong a player is at each gear tier (1-10): melee damage per second and effective health (Health x (1 + Defense/100)),
+     * for a player with that tier's best regular weapon, a full set of that tier's armour, and skills to match
+     * (Combat about 4 per tier, other skills about 3). Worked out from the item data; reforges, enchants other than
+     * Sharpness, talismans, pets and potions aren't counted, so a geared player is somewhat stronger than this.
+     */
+    static final double[] DPS = {149, 325, 570, 990, 1532, 2272, 3170, 4374, 5804, 6953};
+    static final double[] EHP = {200, 292, 399, 522, 661, 816, 987, 1161, 1349, 1551};
+    static double curve(double[] a, double t) {
+        t = Math.max(1, Math.min(10, t));
+        int i = (int) Math.floor(t);
+        if (i >= 10) return a[9];
+        return a[i - 1] * Math.pow(a[i] / a[i - 1], t - i);
+    }
+    public static double dpsAt(double tier) { return curve(DPS, tier); }
+    public static double ehpAt(double tier) { return curve(EHP, tier); }
+    static double nice(double v) { if (v < 100) return Math.round(v); double p = Math.pow(10, Math.floor(Math.log10(v)) - 1); return Math.round(v / p) * p; }
+
+    /** Set a mob's Health and damage for players on gear tier {@code tier}: dies in about {@code ttk} seconds, kills in about {@code hits} hits. */
+    static void tune(String id, double tier, double ttk, double hits) {
+        Def d = DEFS.get(id);
+        if (d == null) return;
+        d.hp = nice(ttk * dpsAt(tier) / (1 + d.def / 100));
+        if (d.dmg > 0) d.dmg = nice(ehpAt(tier) / hits);
+    }
+
+    static void balance() {
+        // Graveyard and Spider's Den: tier 1-2 gear. Elites take a few seconds; zone bosses about a minute solo.
+        tune("zombie", 1, 0.7, 10); tune("zombie_villager", 1, 0.8, 9); tune("crypt_ghoul", 3, 4, 7); tune("grave_lord", 4, 60, 5);
+        tune("splitter_spider", 1.5, 1.2, 10); tune("dasher_spider", 1.8, 1, 8); tune("weaver_spider", 1.5, 1.1, 10); tune("cave_spider", 2, 0.8, 10);
+        tune("gravel_skeleton", 1, 0.8, 12); tune("brood_queen", 3, 60, 5);
+        // Howling Woods (Combat 5)
+        tune("howling_wolf", 3, 1.5, 10); tune("pack_spirit", 4, 2, 9); tune("old_wolf", 5, 6, 7); tune("alpha_wolf", 6, 60, 5);
+        // mines
+        tune("sneaky_creeper", 1, 0.8, 4); tune("lapis_zombie", 2, 1, 10); tune("redstone_pigman", 2.5, 1.2, 10); tune("emerald_slime", 3, 1.2, 10);
+        tune("diamond_zombie", 4, 1.5, 9); tune("diamond_skeleton", 4, 1.5, 11);
+        // Blazing Fortress (Combat 10)
+        tune("blaze", 5, 2, 12); tune("magma_cube", 5, 1.5, 10); tune("ghast", 5, 2, 10); tune("wither_skeleton", 6, 2, 9); tune("magma_warden", 7, 60, 5);
+        // The End (Combat 12). The dragon is a group fight: about 4 minutes solo on tier 9 gear, a minute with four players.
+        tune("enderman", 7, 2, 10); tune("void_acolyte", 8, 2.5, 9); tune("endermite", 6.5, 1, 12); tune("obsidian_defender", 8, 3, 9); tune("void_dragon", 9, 240, 4);
+        // sea creatures
+        tune("squid", 1, 0.8, 1); tune("night_squid", 2.5, 1.5, 1); tune("sea_walker", 2, 1.5, 10); tune("sea_guardian", 3.5, 2, 10);
+        tune("sea_witch", 4, 1.5, 10); tune("sea_archer", 4, 1.5, 11); tune("great_white_shark", 6, 8, 6); tune("sea_serpent", 7, 60, 5);
+        // slayer bosses: tiers I-IV take about 15 / 30 / 45 / 60 seconds on the gear their tier expects
+        double[] ttk = {15, 30, 45, 60}, hits = {8, 7, 6, 5};
+        double[][] gear = {{2, 4, 6, 8}, {3, 5, 7, 8.5}, {4, 6, 8, 9}, {7, 8, 9, 10}};
+        String[] boss = {"revenant_", "tarantula_", "sven_", "voidgloom_"};
+        for (int b = 0; b < 4; b++) for (int t = 1; t <= 4; t++) tune(boss[b] + t, gear[b][t - 1], ttk[t - 1], hits[t - 1]);
     }
 
     // ---------------------------------------------------------------- spawning
@@ -218,7 +271,10 @@ public final class Mobs {
         if (m.bar != null) m.bar.setProgress(Math.max(0, Math.min(1, m.hp / m.max)));
     }
 
-    public static Mob get(Entity e) { return e == null ? null : LIVE.get(e.getUniqueId()); }
+    public static Mob get(Entity e) {
+        if (e instanceof ComplexEntityPart) e = ((ComplexEntityPart) e).getParent();
+        return e == null ? null : LIVE.get(e.getUniqueId());
+    }
 
     public static void remove(Mob m) {
         LIVE.remove(m.e.getUniqueId());
@@ -319,7 +375,9 @@ public final class Mobs {
             switch (key) {
                 case "summon": {
                     Def d = DEFS.get(p[1]);
-                    int n = Integer.parseInt(p[2]);
+                    int n = Integer.parseInt(p[2]), alive = 0;
+                    for (Mob o : LIVE.values()) if (o.d == d && o.e.getWorld() == l.getWorld() && o.e.getLocation().distanceSquared(l) < 30 * 30) alive++;
+                    if (alive >= n * 2) break;   // don't let adds pile up
                     for (int k = 0; k < n; k++) {
                         Location sl = ground(l, 4);
                         if (sl == null) sl = l;
@@ -375,8 +433,9 @@ public final class Mobs {
                 case "lightning": {
                     int n = Integer.parseInt(p[1]);
                     List<Player> ps = near(l, 40);
-                    for (int k = 0; k < n && !ps.isEmpty(); k++) {
-                        Player pl = ps.get(U.R.nextInt(ps.size()));
+                    java.util.Collections.shuffle(ps);
+                    for (int k = 0; k < n && k < ps.size(); k++) {   // one strike per player, so a solo player isn't hit n times
+                        Player pl = ps.get(k);
                         pl.getWorld().strikeLightningEffect(pl.getLocation());
                         Combat.hurt(pl, dmg * 0.8, m, false);
                     }

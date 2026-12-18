@@ -378,7 +378,11 @@ Picking Solo, Doubles or Squads in the hub menu sends you to the Bedwars server 
 - slayer quests (Revenant, Tarantula, Sven, Voidgloom; tiers I-IV), enchanting table and anvil, reforging,
   hot potato books, recombobulators
 - the Catacombs: dungeon floors I-VII for parties of up to 5 (`/party invite`), five classes, generated rooms with
-  Wither Keys, secrets, a lever puzzle and the blood room, floor bosses, scores and reward chests
+  Wither Keys, secrets, a lever puzzle and the blood room, floor bosses, scores and reward chests. Key rooms are placed
+  so a run can't lock itself whatever order the coal doors are opened in (each door's key is in the area in front of it)
+- mob, boss, slayer and dungeon Health and damage all come from one power curve in `Mobs.balance()`: how much damage
+  per second and effective health a player has on each gear tier, worked out from the item data. Each mob is tuned with
+  `tune(id, gear tier, seconds to kill, hits to kill you)`, so retuning a zone is one line
 
 The SkyBlock Menu (Nether Star, slot 9) has everything. Data is JSON under `skyblock/plugins/PanesSkyBlock/`.
 To rebuild the SkyBlock hub island, stop the server and delete the `sb_isle` world folder.

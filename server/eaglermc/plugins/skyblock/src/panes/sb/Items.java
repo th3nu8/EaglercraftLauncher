@@ -291,7 +291,17 @@ public final class Items {
         return e[1];
     }
     static int ingredientCount(String id, int t) {
-        if (!RES.containsKey(id) && get(id) != null && get(id).vanilla == null && get(id).collection == null) return Math.max(1, Math.min(32, t * 2));
+        ItemDef d = RES.containsKey(id) ? null : get(id);
+        if (d != null && d.vanilla == null && d.collection == null) {
+            // mob and boss drops: the rarer the drop, the fewer per slot (a tier 10 set of Dragon Claws is 24, not 480)
+            switch (d.rarity) {
+                case COMMON: return Math.max(1, Math.min(32, t * 2));
+                case UNCOMMON: return Math.max(1, Math.min(12, t + 2));
+                case RARE: return Math.max(1, t / 2);
+                case EPIC: return Math.max(1, t / 3);
+                default: return 1;
+            }
+        }
         return count(t);
     }
 
