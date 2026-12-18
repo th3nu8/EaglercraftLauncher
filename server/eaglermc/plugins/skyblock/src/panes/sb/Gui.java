@@ -73,7 +73,7 @@ public class Gui implements InventoryHolder {
                 }
                 e.setCancelled(true);
                 Consumer<InventoryClickEvent> a = g.actions.get(raw);
-                if (a != null) { try { a.accept(e); } catch (Exception ex) { SB.log("Menu error: " + ex); ex.printStackTrace(); } }
+                if (a != null) { try { a.accept(e); } catch (Exception ex) { SB.log("Menu error: " + ex); ex.printStackTrace(); p.sendMessage(ChatColor.RED + "Something went wrong with that menu. It has been logged."); } }
             } else {
                 if (e.isShiftClick() || e.getAction() == InventoryAction.COLLECT_TO_CURSOR) {
                     e.setCancelled(true);

@@ -1042,7 +1042,7 @@ public final class Items {
         if (d.ability != null) {
             Ability a = d.ability;
             l.add(ChatColor.GOLD + "Ability: " + a.name + " " + ChatColor.YELLOW + ChatColor.BOLD + "RIGHT CLICK");
-            String txt = a.kind.text.contains("%s") ? String.format(a.kind.text, ChatColor.RED + U.n(a.power) + ChatColor.GRAY) : a.kind.text;
+            String txt = a.kind.text.replace("%s", ChatColor.RED + U.n(a.power) + ChatColor.GRAY);   // not String.format: texts like "25% of it" have a bare %
             l.addAll(U.wrap(txt + " It " + a.el.effect + ".", ChatColor.GRAY.toString()));
             if (a.mana > 0) l.add(ChatColor.DARK_GRAY + "Mana Cost: " + ChatColor.DARK_AQUA + a.mana);
             if (a.cd >= 20) l.add(ChatColor.DARK_GRAY + "Cooldown: " + ChatColor.GREEN + (a.cd / 20) + "s");
